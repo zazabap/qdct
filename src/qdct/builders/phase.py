@@ -61,7 +61,7 @@ def phase_mpo(n, kind, alpha, beta, gamma, tol=1e-15, verbose=False):
                 else:
                     fac = np.ones(d, complex)
                 new[:, c if cl else 0, :, :, c if cr else 0] += A * fac[None, :, None]
-            cores[s] = new.transpose(0, 1, 2, 3, 4).reshape(l * (2 if cl else 1), d, r * (2 if cr else 1))
+            cores[s] = new.reshape(l * (2 if cl else 1), d, r * (2 if cr else 1))
         cores, _ = compress(cores, tol)
         if verbose:
             print("  layer", t, "max bond", max(bonds(cores)), flush=True)

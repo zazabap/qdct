@@ -106,7 +106,6 @@ def _transform(kind, n, type, tol):
             cores = network.dct2_exact_row_mpo(n, tol, _WORKING_TOL)
     if type == 3:
         cores = network.transpose_mirrored_mpo(cores)
-    if kind == "dst":                                       # reverse one index, alternate the signs of the other
-        signs = dict(out_all_X=True, in_last_Z=True) if type == 2 else dict(out_last_Z=True, in_all_X=True)
-        cores = network.dress_mirrored_mpo(cores, **signs)
+    if kind == "dst":
+        cores = network.dst_from_dct(cores, type)
     return TransformMPO(kind, type, n, cores)

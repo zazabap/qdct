@@ -132,7 +132,7 @@ def build_rail(gl, n):
     return W[0], W[1], leak
 
 # --------------------------------------------------------------------- counts
-def arity(x, rail=True):
+def arity(x):
     """number of wires of the gate in the rail form (flag control counted as one wire)"""
     if x['kind'] == 'or': return 3
     return len(x['wires']) + (1 if x['flag'] is not None else 0)

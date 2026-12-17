@@ -141,11 +141,6 @@ def product_mps(vecs):
     return [np.asarray(v).reshape(1, -1, 1) for v in vecs]
 
 
-def kron_chain(A, B):
-    """Concatenate two chains (tensor product state)."""
-    return list(A) + list(B)
-
-
 def realify(X, take="re"):
     """Real MPS equal to Re(X) (or Im(X)) for a complex MPS X; bond 2*chi."""
     X = list(X)

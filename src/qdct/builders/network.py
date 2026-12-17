@@ -141,11 +141,6 @@ def apply_gates(gates, X, n):
 
 
 # ------------------------------------------------------------------ CSW-style exact layer MPOs
-def _rot2(phi):
-    c, s = np.cos(phi), np.sin(phi)
-    return np.array([[c, -s], [s, c]])
-
-
 def fan_mpo(m):
     """Exact real bond-2 isometric wire-MPO of the CNOT fan P_l = prod_{w=1}^{m-1} CNOT(0 -> w)
     on local wires 0..m-1 (cores shape (l, out, in, r))."""
@@ -171,7 +166,7 @@ def ladder_mpo(m):
     M = 2 ** m
     phi0 = np.pi / (4.0 * M)
     J = np.array([[0.0, -1.0], [1.0, 0.0]])
-    R0 = _rot2(phi0)
+    R0 = Ry(2 * phi0)
     c0 = np.zeros((1, 2, 2, 2))
     c0[0, :, :, 0] = R0
     c0[0, :, :, 1] = R0 @ J
@@ -180,7 +175,7 @@ def ladder_mpo(m):
         phi = np.pi / (2.0 ** (w + 2))
         cw = np.zeros((2, 2, 2, 2))
         cw[:, 0, 0, :] = np.eye(2)
-        cw[:, 1, 1, :] = _rot2(phi)
+        cw[:, 1, 1, :] = Ry(2 * phi)
         cores.append(cw)
     phi_last = np.pi / (2.0 ** (m + 1))
     cl = np.zeros((2, 2, 2, 1))
@@ -210,7 +205,7 @@ def pap_mpo(m):
     cores = [c0]
     for w in range(1, m - 1):
         phi = np.pi / (2.0 ** (w + 2))
-        R = _rot2(phi)
+        R = Ry(2 * phi)
         cw = np.zeros((4, 2, 2, 4))
         cw[0:2, 0, 0, 0:2] = np.eye(2)
         cw[0:2, 1, 1, 0:2] = R
@@ -452,20 +447,16 @@ def transpose_mirrored_mpo(M):
     return [np.ascontiguousarray(c.transpose(3, 2, 1, 0)) for c in M[::-1]]
 
 
-def dress_mirrored_mpo(M, out_last_Z=False, in_all_X=False, out_all_X=False, in_last_Z=False):
-    """Apply single-wire X/Z mirror dressings (bond 1) to a mirrored MPO (site s holds output
-    wire s and input wire n-1-s; so last output wire q_{n-1} is site n-1 and last input wire
-    q_{n-1} is site 0)."""
-    out = [c.copy() for c in M]
-    if in_all_X:
-        out = [c[:, :, ::-1, :].copy() for c in out]
-    if out_all_X:
-        out = [c[:, ::-1, :, :].copy() for c in out]
-    if out_last_Z:
-        out[-1][:, 1, :, :] *= -1.0
-    if in_last_Z:
-        out[0][:, :, 1, :] *= -1.0
-    return out
+def dst_from_dct(M, type):
+    """The mirrored MPO of the DST of type 2, 3 or 4 from that of the DCT of the same type: one index is
+    reversed and the signs of the other alternate.  Single-wire factors, so the bonds stay the same."""
+    if type == 2:                                   # S[k, j] = (-1)^j C[N-1-k, j]; the last input bit is on site 0
+        M = [c[:, ::-1].copy() for c in M]
+        M[0][:, :, 1] *= -1.0
+    else:                                           # S[k, j] = (-1)^k C[k, N-1-j]; the last output bit is on site n-1
+        M = [c[:, :, ::-1].copy() for c in M]
+        M[-1][:, 1] *= -1.0
+    return M
 
 
 def dct3_recursion_mpo(n, tol=1e-12, cap=None, log=None):
@@ -473,15 +464,12 @@ def dct3_recursion_mpo(n, tol=1e-12, cap=None, log=None):
 
 
 def dst4_recursion_mpo(n, tol=1e-12, cap=None, log=None, mode='pap'):
-    return dress_mirrored_mpo(cell_recursion_mpo(n, tol=tol, cap=cap, log=log, mode=mode),
-                              out_last_Z=True, in_all_X=True)
+    return dst_from_dct(cell_recursion_mpo(n, tol=tol, cap=cap, log=log, mode=mode), 4)
 
 
 def dst2_recursion_mpo(n, tol=1e-12, cap=None, log=None):
-    return dress_mirrored_mpo(dct2_recursion_mpo(n, tol=tol, cap=cap, log=log),
-                              out_all_X=True, in_last_Z=True)
+    return dst_from_dct(dct2_recursion_mpo(n, tol=tol, cap=cap, log=log), 2)
 
 
 def dst3_recursion_mpo(n, tol=1e-12, cap=None, log=None):
-    return dress_mirrored_mpo(dct3_recursion_mpo(n, tol=tol, cap=cap, log=log),
-                              out_last_Z=True, in_all_X=True)
+    return dst_from_dct(dct3_recursion_mpo(n, tol=tol, cap=cap, log=log), 3)
