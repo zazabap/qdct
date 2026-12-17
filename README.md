@@ -102,7 +102,8 @@ implementation and the code behind the paper; they can change or move in any rel
 | `qdct.tt.sites` | MPOs with three-index cores and a list of sites, and the conversion between the two formats |
 | `qdct.circuits.reference` | dense reference matrices of the DCT and DST, types I to IV, and of the DFT |
 | `qdct.circuits.gates` | the elementary gates |
-| `qdct.circuits.contract_orders` | gate-by-gate contraction orders of the DCT-IV network |
+| `qdct.circuits.gate_network` | the DCT-IV network as a list of gates |
+| `qdct.circuits.contract_orders` | its contraction gate by gate, in several orders |
 | `qdct.circuits.flag_cell` | one gate list for DCT-II and DCT-IV, selected by a flag bit |
 | `qdct.circuits.dst_circuit` | the DCT-IV and DST-IV cell gate by gate |
 

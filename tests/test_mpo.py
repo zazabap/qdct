@@ -1,11 +1,13 @@
 """The matrix product operators against the dense transforms, SciPy and each other."""
+from functools import partial
+
 import numpy as np
 import pytest
 import scipy.fft as sfft
 
+from qdct.builders import network as nm, phase as phase_mpos
 from qdct.circuits import reference
-from qdct.builders import network as nm
-from qdct.builders import phase as phase_mpos
+from qdct.circuits.contract_orders import gate_by_gate_mpo
 from qdct.tt import interpolate as tt_interpolate, ops as tt_ops, sites as tt_sites
 from qdct.tt.mpo import to_dense
 
@@ -20,10 +22,11 @@ def test_six_transforms(name, build, n):
     np.testing.assert_allclose(to_dense(build(n, 1e-14), "mirror"), getattr(reference, name)(2**n), atol=1e-13)
 
 
-@pytest.mark.parametrize("mode", ["pap", "layers", "gate"])
-def test_contraction_modes_agree(mode):
+@pytest.mark.parametrize("build", [partial(nm.cell_recursion_mpo, mode="pap"), partial(nm.cell_recursion_mpo, mode="layers"),
+                                   gate_by_gate_mpo], ids=["pap", "layers", "gate by gate"])
+def test_contractions_agree(build):
     info = {}
-    M = nm.cell_recursion_mpo(8, 1e-12, log=info, mode=mode)
+    M = build(8, 1e-12, log=info)
     assert info["final"] == [4, 16, 32, 36, 32, 16, 4]
     np.testing.assert_allclose(to_dense(M, "mirror"), reference.dct4(256), atol=1e-11)
 

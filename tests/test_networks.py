@@ -3,9 +3,9 @@ import numpy as np
 import pytest
 
 from qdct.circuits import flag_cell as fc
-from qdct.circuits.contract_orders import embed, network
-from qdct.circuits.reference import dct2, dct3, dct4, dst4
 from qdct.circuits.dst_circuit import build_cell, build_cell_dst
+from qdct.circuits.gate_network import apply_gates, embed, network
+from qdct.circuits.reference import dct2, dct3, dct4, dst4
 
 SIZES = range(2, 7)
 
@@ -16,12 +16,14 @@ def test_type_iv_cell(n):
     np.testing.assert_allclose(build_cell_dst(n), dst4(2**n), atol=1e-13)
 
 
-@pytest.mark.parametrize("n", [4, 6, 8])
-def test_two_level_network(n):
-    U = np.eye(2**n)
-    for gate in network(n):
+@pytest.mark.parametrize("n, depth", [(4, 1), (4, 2), (6, 2), (8, 2), (4, 3), (8, 7)])
+def test_gate_network(n, depth):
+    """The product of the gates is C^IV, with one, two or all levels opened."""
+    U, gates = np.eye(2**n), network(n, depth)
+    for gate in gates:
         U = embed(gate, n) @ U
     np.testing.assert_allclose(U, dct4(2**n), atol=1e-13)
+    np.testing.assert_allclose(apply_gates(gates, np.eye(2**n), n), U, atol=1e-13)
 
 
 @pytest.mark.parametrize("n", SIZES)

@@ -34,46 +34,12 @@ or right) is found by exhaustive minimax over the interval lattice.
 """
 import numpy as np
 
-from qdct.circuits.reference import dct4
-from qdct.circuits.gates import CNOT, CZ, H2, CRy, Gate, Ry, on_wires, sigma
+from qdct.circuits.gate_network import embed, fast_cores, network
+from qdct.circuits.gates import Gate
 from qdct.tt.mpo import absorb_in, absorb_out, bonds, compress, pairing_axes, tt_svd
 
 
-# ------------------------------------------------------------------ STEP 1: the network
-def network(n):
-    """the two-level network as a list of gates in circuit order (first applied first)"""
-    N = 2 ** n
-    g = []
-
-    def fan(l, tag):
-        for p in range(l + 1, n):
-            g.append(Gate(f'CNOT(q{l}->q{p})', tag, (l, p), CNOT))
-
-    def ladder(l, tag):
-        M = N // 2 ** l
-        g.append(Gate(f'Ry(pi/{2 * M})[q{l}]', tag, (l,), Ry(np.pi / (2 * M))))
-        for p in range(l + 1, n):
-            g.append(Gate(f'CRy(pi/{M // 2 ** (n - 1 - p)})[q{p}->q{l}]', tag, (l, p),
-                          CRy(2 ** (n - 1 - p) * np.pi / M)))
-
-    fan(0, 'P0a'); ladder(0, 'A0'); fan(0, 'P0b')
-    fan(1, 'P1a'); ladder(1, 'A1'); fan(1, 'P1b')
-    g.append(Gate(f'C^IV_{N // 4}', 'K', range(2, n), dct4(N // 4)))
-    g.append(Gate(f'CZ(q1,q{n - 1})', 'D1', (1, n - 1), CZ))
-    g.append(Gate('H[q1]', 'H1', (1,), H2))
-    g.append(Gate('sigma1', 'S1', range(1, n), sigma(n - 1)))
-    g.append(Gate(f'CZ(q0,q{n - 1})', 'D0', (0, n - 1), CZ))
-    g.append(Gate('H[q0]', 'H0', (0,), H2))
-    g.append(Gate('sigma0', 'S0', range(0, n), sigma(n)))
-    return g
-
-
 LAYERS = ['P0a', 'A0', 'P0b', 'P1a', 'A1', 'P1b', 'K', 'D1', 'H1', 'S1', 'D0', 'H0', 'S0']
-
-
-def embed(gate, n):
-    """the gate as a dense matrix on all n wires"""
-    return on_wires(gate.mat, gate.wires, n)
 
 
 # ------------------------------------------------------------------ the contraction
@@ -232,3 +198,46 @@ def best_single_seed(tab):
     for (a0, b0), (a1, b1) in zip(path, path[1:]):
         names.append(LAYERS[a1] if a1 < a0 else LAYERS[b1])
     return cost[0][k - 1], names
+
+
+# ------------------------------------------------------------------ all levels, gate by gate
+def gate_by_gate_mpo(n, tol=1e-12, cap=None, log=None):
+    """MPO of C^IV_{2^n} in the mirror pairing, contracted from the fully opened network gate by gate, from the
+    innermost level outward (O(n^3 chi_peak^3)); kept for comparison with the layer zip-up of
+    qdct.builders.network.  cap: optional largest bond of every truncation."""
+    gates = network(n, n - 1)
+    L = {}
+    for x in gates:
+        L.setdefault(x.layer, []).append(x)
+    info = dict(n=n, tol=tol, cap=cap, gates=len(gates),
+                peak=1, peak_raw=1, peak_at=None, levels=[])
+
+    def comp(M, what):
+        raw = max(bonds(M)) if len(M) > 1 else 1
+        M = compress(M, tol, cap)
+        b = max(bonds(M)) if len(M) > 1 else 1
+        if b > info['peak']:
+            info['peak'], info['peak_at'] = b, what
+        info['peak_raw'] = max(info['peak_raw'], raw)
+        return M
+
+    K = L['K'][0]
+    M = [K.mat.reshape(1, 2, 2, 1)]                                   # C^IV_2 on wire n-1
+    for l in range(n - 2, -1, -1):
+        m = n - l
+        assert L[f'S{l}'][0].wires == tuple(range(l, n))
+        M = list(M) + [np.eye(2).reshape(1, 2, 2, 1)]
+        d, h = L[f'D{l}'][0], L[f'H{l}'][0]
+        assert d.wires == (l, n - 1) and h.wires == (l,)
+        G, _ = fast_cores(Gate(d.name, d.layer, (m - 2, m - 1), d.mat))
+        M = comp(absorb_out(M, G, m - 2), f'{d.layer}:{d.name}')
+        M = comp(absorb_out(M, [h.mat.reshape(1, 2, 2, 1)], m - 1), f'{h.layer}:{h.name}')
+        for lay in (f'P{l}b', f'A{l}', f'P{l}a'):
+            for x in L[lay][::-1]:
+                G, a = fast_cores(x)
+                M = comp(absorb_in(M, G, a - l), f'{x.layer}:{x.name}')
+        info['levels'].append(dict(level=l, wires=m, bonds=[int(b) for b in bonds(M)]))
+    info['final'] = [int(b) for b in bonds(M)]
+    if log is not None:
+        log.update(info)
+    return M

@@ -1,11 +1,10 @@
 """The MPOs of the six transforms contracted from THIS PAPER'S radix-2 gate network.
 
 Provenance (what this file is and is not)
-  * Gate list: contract_orders.network(n) (layers P0a A0 P0b | P1a A1 P1b K D1 H1 S1 | D0 H0 S0), and
-    its continuation network_rec(n, depth) which opens the child `depth` times with the SAME cell
-        C_M = sigma_l . H_l . D_l . (1 (x) C_{M/2}) . P_l . A_l . P_l ,   M = N / 2^l .
-    network_rec(n, 2) is gate-by-gate identical to contract_orders.network(n).
-    network_rec(n, n-1) is the fully opened network; its innermost K is C^IV_2, one 2x2 gate.
+  * Gate network: qdct.circuits.gate_network.network(n, depth), the cell
+        C_M = sigma_l . H_l . D_l . (1 (x) C_{M/2}) . P_l . A_l . P_l ,   M = N / 2^l ,
+    opened `depth` times.  network(n, n-1) is the fully opened network; its innermost K is C^IV_2, one 2x2
+    gate.  The builder here never lists the gates: it contracts whole layers.
   * Contraction: cell_recursion_mpo(n, tol, cap=None, log=None, mode='pap') applies the cell
     recursion from the innermost C^IV_2 outward in the mirrored site structure (site s = output of
     wire q_s, input of wire q_{n-1-s}), using two exact algebraic simplifications:
@@ -20,124 +19,23 @@ Provenance (what this file is and is not)
            - P_l A_l P_l (merged): exact real bond-4 isometric MPO (pap_mpo).
          Contracted via left-to-right CSW zip-up (zipup_in_lr, sweeping into the isometric bulk
          after a cheap right-canonicalizing QR sweep), this reduces the complexity from
-         O(n^3 chi_peak^3) (gate-by-gate, mode='gate') to O(n^2 chi^3) (mode='pap' default, or
+         O(n^3 chi_peak^3) (gate by gate) to O(n^2 chi^3) (mode='pap' default, or
          mode='layers' for separate bond-2 P, A, P layers).  No bond KEPT by a truncation exceeds
          the bond of the result in the runs for the paper (mode='pap': n <= 64; mode='layers': n <= 48,
          then 46 against 44).  Before each truncation the bond is the product of the two bonds being
          merged, up to 4 chi (2 chi in mode 'layers'): 'peak_raw' in the log.
-  * The legacy gate-by-gate contraction is retained as mode='gate' (cell_recursion_mpo_gate).
+  * The contraction gate by gate, for comparison, is qdct.circuits.contract_orders (gate_by_gate_mpo and the
+    orders of the two-level network).
   * NOT used to build the MPO: phase.dct4_mpo / phase.phase_mpo (phase-MPO route) and TT-SVD of the
     dense C^IV.
 """
 import numpy as np
 
+from qdct.circuits.gates import H2, X2, Ry
 from qdct.circuits.reference import dct4
-from qdct.circuits.gates import CNOT, CZ, H2, CRy, Gate, Ry, sigma
-from qdct.tt.mpo import absorb_in, absorb_out, bonds, canon_right, compress, flat, kept, round_to, tt_svd, unflat
+from qdct.tt.mpo import bonds, canon_right, flat, kept, round_to, unflat
 from qdct.tt.ops import add, reverse, svd
 from qdct.tt.sites import to_sites
-
-SIGMA_DENSE_MAX = 10          # sigma on more wires than this is kept symbolic (mat = None)
-
-
-# ------------------------------------------------------------------ the gate list
-def network_rec(n, depth):
-    """contract_orders.network(n) with the child opened `depth` times (depth = 2 reproduces it)."""
-    N = 2 ** n
-    assert 1 <= depth <= n - 1
-    g = []
-
-    def fan(l, tag):
-        for p in range(l + 1, n):
-            g.append(Gate(f'CNOT(q{l}->q{p})', tag, (l, p), CNOT))
-
-    def ladder(l, tag):
-        M = N // 2 ** l
-        g.append(Gate(f'Ry(pi/{2 * M})[q{l}]', tag, (l,), Ry(np.pi / (2 * M))))
-        for p in range(l + 1, n):
-            g.append(Gate(f'CRy(pi/{M // 2 ** (n - 1 - p)})[q{p}->q{l}]', tag, (l, p),
-                          CRy(2 ** (n - 1 - p) * np.pi / M)))
-
-    for l in range(depth):
-        fan(l, f'P{l}a'); ladder(l, f'A{l}'); fan(l, f'P{l}b')
-    g.append(Gate(f'C^IV_{N >> depth}', 'K', range(depth, n), dct4(N >> depth)))
-    for l in range(depth - 1, -1, -1):
-        m = n - l
-        g.append(Gate(f'CZ(q{l},q{n - 1})', f'D{l}', (l, n - 1), CZ))
-        g.append(Gate(f'H[q{l}]', f'H{l}', (l,), H2))
-        g.append(Gate(f'sigma{l}', f'S{l}', range(l, n), sigma(m) if m <= SIGMA_DENSE_MAX else None))
-    return g
-
-
-def layers_of(gates):
-    out = []
-    for x in gates:
-        if not out or out[-1] != x.layer:
-            out.append(x.layer)
-    return out
-
-
-# ------------------------------------------------------------------ gate -> wire MPO, no dense span
-def sigma_cores(m):
-    """bit rotation on m wires (output wire w-1 <- input wire w, output wire m-1 <- input wire 0) as
-    a wire MPO of bond 4: the bond carries (input bit of wire 0, input bit of the next wire)."""
-    if m == 1:
-        return [np.eye(2).reshape(1, 2, 2, 1)]
-    cores = []
-    c = np.zeros((1, 2, 2, 2, 2))                      # l, o, i, a, b'
-    for i in range(2):
-        for o in range(2):
-            c[0, o, i, i, o] = 1.0
-    cores.append(c.reshape(1, 2, 2, 4))
-    for _ in range(m - 2):
-        c = np.zeros((2, 2, 2, 2, 2, 2))               # a, b, o, i, a', b'
-        for a in range(2):
-            for b in range(2):
-                for o in range(2):
-                    c[a, b, o, b, a, o] = 1.0
-        cores.append(c.reshape(4, 2, 2, 4))
-    c = np.zeros((2, 2, 2, 2, 1))                      # a, b, o, i
-    for a in range(2):
-        for b in range(2):
-            c[a, b, a, b, 0] = 1.0
-    cores.append(c.reshape(4, 2, 2, 1))
-    return cores
-
-
-def fast_cores(gate):
-    """exact wire MPO of one gate on its span min(wires)..max(wires); same contract as
-    contract_orders.gate_cores but without the dense 2^span matrix.  Returns (cores, first wire)."""
-    w = gate.wires
-    a = min(w)
-    if gate.layer.startswith('S'):
-        return sigma_cores(len(w)), a
-    if len(w) == 1:
-        return [gate.mat.reshape(1, 2, 2, 1)], a
-    if len(w) == 2:
-        assert w[0] < w[1]
-        T = gate.mat.reshape(2, 2, 2, 2).transpose(0, 2, 1, 3).reshape(4, 4)   # (o_a i_a),(o_b i_b)
-        U, S, Vh = svd(T)
-        r = int(np.sum(S > 1e-14 * S[0]))
-        first = (U[:, :r] * S[:r]).reshape(1, 2, 2, r)
-        last = Vh[:r].reshape(r, 2, 2, 1)
-        mid = np.einsum('ab,oi->aoib', np.eye(r), np.eye(2))
-        return [first] + [mid] * (w[1] - w[0] - 1) + [last], a
-    return tt_svd(gate.mat, 'wire', 1e-14), a        # K: contiguous dense block (small)
-
-
-def apply_gates(gates, X, n):
-    """the gate-network product applied to the columns of X (N x k), gate by gate, no N x N embed"""
-    k = X.shape[1]
-    X = X.reshape([2] * n + [k])
-    for g in gates:
-        w = list(g.wires)
-        if g.layer.startswith('S'):
-            X = np.moveaxis(X, w[0], w[-1])
-        else:
-            q = len(w)
-            T = g.mat.reshape([2] * (2 * q))
-            X = np.moveaxis(np.tensordot(T, X, axes=(list(range(q, 2 * q)), w)), list(range(q)), w)
-    return np.ascontiguousarray(X).reshape(2 ** n, k)
 
 
 # ------------------------------------------------------------------ CSW-style exact layer MPOs
@@ -146,7 +44,6 @@ def fan_mpo(m):
     on local wires 0..m-1 (cores shape (l, out, in, r))."""
     assert m >= 2
     I2 = np.eye(2)
-    X2 = np.array([[0.0, 1.0], [1.0, 0.0]])
     c0 = np.zeros((1, 2, 2, 2))
     c0[0, 0, 0, 0] = 1.0
     c0[0, 1, 1, 1] = 1.0
@@ -278,58 +175,14 @@ def zipup_in_lr(M, G_rev, tol, cap=None):
 
 
 # ------------------------------------------------------------------ the contractions
-def cell_recursion_mpo_gate(n, tol=1e-12, cap=None, log=None):
-    """Legacy gate-by-gate contraction of network_rec(n, n-1) (O(n^3 chi_peak^3)); kept for
-    reproducibility and direct comparison against the CSW-style layer zip-up."""
-    gates = network_rec(n, n - 1)
-    L = {}
-    for x in gates:
-        L.setdefault(x.layer, []).append(x)
-    info = dict(n=n, tol=tol, cap=cap, mode='gate', gates=len(gates),
-                peak=1, peak_raw=1, peak_at=None, levels=[])
-
-    def comp(M, what):
-        raw = max(bonds(M)) if len(M) > 1 else 1
-        M = compress(M, tol, cap)
-        b = max(bonds(M)) if len(M) > 1 else 1
-        if b > info['peak']:
-            info['peak'], info['peak_at'] = b, what
-        info['peak_raw'] = max(info['peak_raw'], raw)
-        return M
-
-    K = L['K'][0]
-    M = [K.mat.reshape(1, 2, 2, 1)]                                   # C^IV_2 on wire n-1
-    for l in range(n - 2, -1, -1):
-        m = n - l
-        assert L[f'S{l}'][0].wires == tuple(range(l, n))
-        M = list(M) + [np.eye(2).reshape(1, 2, 2, 1)]
-        d, h = L[f'D{l}'][0], L[f'H{l}'][0]
-        assert d.wires == (l, n - 1) and h.wires == (l,)
-        G, _ = fast_cores(Gate(d.name, d.layer, (m - 2, m - 1), d.mat))
-        M = comp(absorb_out(M, G, m - 2), f'{d.layer}:{d.name}')
-        M = comp(absorb_out(M, [h.mat.reshape(1, 2, 2, 1)], m - 1), f'{h.layer}:{h.name}')
-        for lay in (f'P{l}b', f'A{l}', f'P{l}a'):
-            for x in L[lay][::-1]:
-                G, a = fast_cores(x)
-                M = comp(absorb_in(M, G, a - l), f'{x.layer}:{x.name}')
-        info['levels'].append(dict(level=l, wires=m, bonds=[int(b) for b in bonds(M)]))
-    info['final'] = [int(b) for b in bonds(M)]
-    if log is not None:
-        log.update(info)
-    return M
-
-
 def cell_recursion_mpo(n, tol=1e-12, cap=None, log=None, mode='pap'):
     """MPO (cores (l, out, in, r), mirrored pairing) of C^IV_{2^n} contracted from the radix-2
     gate network.
       mode = 'pap'    : merged bond-4 isometric P_l A_l P_l + L->R CSW zip-up (default, fastest)
       mode = 'layers' : three bond-2 isometric layers P_l, A_l, P_l + L->R CSW zip-up
-      mode = 'gate'   : legacy gate-by-gate absorb + full-chain QR/SVD compress
     cap: optional hard bond cap applied inside every SVD truncation."""
-    if mode == 'gate':
-        return cell_recursion_mpo_gate(n, tol=tol, cap=cap, log=log)
     if mode not in ('pap', 'layers'):
-        raise ValueError(f"unknown mode {mode!r}; expected 'pap', 'layers', or 'gate'")
+        raise ValueError(f"unknown mode {mode!r}; expected 'pap' or 'layers'")
 
     n_gates = 3 * n * (n + 1) // 2 - 1
     info = dict(n=n, tol=tol, cap=cap, mode=mode, gates=n_gates,
