@@ -4,7 +4,7 @@ import pytest
 import scipy.fft as sfft
 
 from qdct.circuits import reference
-from qdct import network_mpo as nm
+from qdct.builders import network as nm
 from qdct.builders import phase as phase_mpos
 from qdct.tt import interpolate as tt_interpolate, ops as tt_ops, sites as tt_sites
 from qdct.tt.mpo import to_dense

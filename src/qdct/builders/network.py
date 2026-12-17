@@ -1,4 +1,4 @@
-"""network_mpo.py -- the MPO of C^IV_N contracted from THIS PAPER'S radix-2 gate network.
+"""The MPOs of the six transforms contracted from THIS PAPER'S radix-2 gate network.
 
 Provenance (what this file is and is not)
   * Gate list: contract_orders.network(n) (layers P0a A0 P0b | P1a A1 P1b K D1 H1 S1 | D0 H0 S0), and
@@ -33,8 +33,8 @@ import numpy as np
 
 from qdct.circuits.reference import dct4
 from qdct.circuits.gates import CNOT, CZ, H2, CRy, Gate, Ry, sigma
-from qdct.tt.mpo import absorb_in, absorb_out, bonds, canon_right, compress, kept, tt_svd
-from qdct.tt.ops import svd
+from qdct.tt.mpo import absorb_in, absorb_out, bonds, canon_right, compress, flat, kept, round_to, tt_svd, unflat
+from qdct.tt.ops import add, reverse, svd
 from qdct.tt.sites import to_sites
 
 SIGMA_DENSE_MAX = 10          # sigma on more wires than this is kept symbolic (mat = None)
@@ -425,6 +425,25 @@ def dct2_kernel_mpo(n, tol=1e-12):
     (sqrt2 - 1) in an operator of norm sqrt(N), so a truncation or rounding error relative to the
     operator is sqrt(N) times larger relative to the term.  The kernel has no such row."""
     return dct2_recursion_mpo(n, tol, innermost=np.array([[1.0, 1.0], [np.sqrt(0.5), -np.sqrt(0.5)]]))
+
+
+def dct2_exact_row_mpo(n, tol=1e-12, working_tol=1e-14):
+    """Mirrored MPO of C^II_{2^n} that stays accurate at large n: dct2_kernel_mpo contracted at working_tol and
+    rounded to tol (relative Frobenius error), plus the exact term of rank one that scales row k = 0.  The
+    sum is not rounded, which would lose the accuracy of that row again."""
+    kernel = flat(round_to(dct2_kernel_mpo(n, working_tol), tol))
+    row = [np.array([1.0, 1.0, 0.0, 0.0]).reshape(1, 4, 1) / np.sqrt(2)] * n          # |0><+| on every site
+    cores = add(kernel, row, 1.0, 1.0 - np.sqrt(2))
+    # near the ends the sum has more columns than rows: a QR removes the excess without truncating
+    for _ in range(2):
+        for s in range(n - 1):
+            a, d, b = cores[s].shape
+            if a * d >= b:
+                break
+            Q, R = np.linalg.qr(cores[s].reshape(a * d, b))
+            cores[s], cores[s + 1] = Q.reshape(a, d, -1), np.tensordot(R, cores[s + 1], 1)
+        cores = reverse(cores)
+    return unflat(cores)
 
 
 def transpose_mirrored_mpo(M):

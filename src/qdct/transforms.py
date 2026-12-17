@@ -19,10 +19,9 @@ error is of the order of 1e-12 at the default tolerance for all six transforms, 
 import operator
 from dataclasses import dataclass
 
-import numpy as np
 from threadpoolctl import ThreadpoolController
 
-from qdct import network_mpo as nm
+from qdct.builders import network
 from qdct.tt import mpo, ops
 from qdct.tt.ops import check_n, check_tol, check_train
 
@@ -52,7 +51,7 @@ class TransformMPO:
     @property
     def T(self):
         """The transpose, which is the inverse: types II and III are exchanged, type IV is symmetric."""
-        return TransformMPO(self.kind, {2: 3, 3: 2, 4: 4}[self.type], self.n, nm.transpose_mirrored_mpo(self.cores))
+        return TransformMPO(self.kind, {2: 3, 3: 2, 4: 4}[self.type], self.n, network.transpose_mirrored_mpo(self.cores))
 
     def apply(self, f, tol=1e-12, start=None):
         """The transform of the tensor train f, as a tensor train compressed to tol.
@@ -101,28 +100,13 @@ def _transform(kind, n, type, tol):
     if type not in (2, 3, 4):
         raise ValueError(f"type must be 2, 3 or 4, got {type!r}")
     with _BLAS.limit(limits=1, user_api="blas"):
-        cores = mpo.round_to(nm.cell_recursion_mpo(n, _WORKING_TOL), tol) if type == 4 else _dct2(n, tol)
+        if type == 4:
+            cores = mpo.round_to(network.cell_recursion_mpo(n, _WORKING_TOL), tol)
+        else:
+            cores = network.dct2_exact_row_mpo(n, tol, _WORKING_TOL)
     if type == 3:
-        cores = nm.transpose_mirrored_mpo(cores)
+        cores = network.transpose_mirrored_mpo(cores)
     if kind == "dst":                                       # reverse one index, alternate the signs of the other
         signs = dict(out_all_X=True, in_last_Z=True) if type == 2 else dict(out_last_Z=True, in_all_X=True)
-        cores = nm.dress_mirrored_mpo(cores, **signs)
+        cores = network.dress_mirrored_mpo(cores, **signs)
     return TransformMPO(kind, type, n, cores)
-
-
-def _dct2(n, tol):
-    """DCT-II: its kernel rounded to tol, plus the exact term of rank one that scales row k = 0.  The sum is
-    not rounded, which would lose the accuracy of that row again; see network_mpo.dct2_kernel_mpo."""
-    kernel = mpo.flat(mpo.round_to(nm.dct2_kernel_mpo(n, _WORKING_TOL), tol))
-    row = [np.array([1.0, 1.0, 0.0, 0.0]).reshape(1, 4, 1) / np.sqrt(2)] * n          # |0><+| on every site
-    cores = ops.add(kernel, row, 1.0, 1.0 - np.sqrt(2))
-    # near the ends the sum has more columns than rows: a QR removes the excess without truncating
-    for _ in range(2):
-        for s in range(n - 1):
-            a, d, b = cores[s].shape
-            if a * d >= b:
-                break
-            Q, R = np.linalg.qr(cores[s].reshape(a * d, b))
-            cores[s], cores[s + 1] = Q.reshape(a, d, -1), np.tensordot(R, cores[s + 1], 1)
-        cores = ops.reverse(cores)
-    return mpo.unflat(cores)
