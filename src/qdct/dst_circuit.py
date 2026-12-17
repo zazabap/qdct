@@ -13,45 +13,25 @@ decomposed as in its Table 3:
   P  = bit rotation (q0 moved to the last position)
 """
 import numpy as np
-from qdct.core import dct4
 
-def _axis(n, p):
-    """axis of wire q_p in an n-wire register, q0 most significant"""
-    return p
+from qdct import gates
+from qdct.core import dct4
+from qdct.gates import sigma as bitrot          # the bit rotation: q0 moves to the last position
+
+# dense matrices on an n-wire register, q0 most significant
 
 def one_q(g, n, wire):
-    return np.kron(np.kron(np.eye(2**wire), g), np.eye(2**(n-wire-1)))
+    return gates.on_wires(g, [wire], n)
 
 def cnot(n, ctrl, targ):
-    d=2**n; U=np.zeros((d,d))
-    for i in range(d):
-        bits=[(i>>(n-1-w))&1 for w in range(n)]
-        if bits[ctrl]: bits[targ]^=1
-        j=sum(b<<(n-1-w) for w,b in enumerate(bits))
-        U[j,i]=1.0
-    return U
+    return gates.on_wires(gates.CNOT, [ctrl, targ], n)
 
 def cry(n, ctrl, targ, th):
     """controlled Ry(th) on targ"""
-    Ry=np.array([[np.cos(th/2),-np.sin(th/2)],[np.sin(th/2),np.cos(th/2)]])
-    return np.kron(np.eye(2**ctrl),np.kron(np.diag([1,0]),np.eye(2**(n-ctrl-1)))) @ \
-           (np.eye(2**n) - np.kron(np.eye(2**ctrl),np.kron(np.diag([0,1]),np.eye(2**(n-ctrl-1))))) + \
-           np.kron(np.eye(2**ctrl),np.kron(np.diag([0,1]),np.eye(2**(n-ctrl-1)))) @ one_q(Ry,n,targ)
+    return gates.on_wires(gates.CRy(th), [targ, ctrl], n)
 
 def cz(n, a, b):
-    d=2**n; U=np.eye(d,dtype=complex)
-    for i in range(d):
-        if ((i>>(n-1-a))&1) and ((i>>(n-1-b))&1): U[i,i]=-1
-    return U
-
-def bitrot(n):
-    """move q0 (MSB) to the last position"""
-    d=2**n; U=np.zeros((d,d))
-    for i in range(d):
-        bits=[(i>>(n-1-w))&1 for w in range(n)]
-        j=sum(bits[w]<<(n-1-((w-1)%n)) for w in range(n))
-        U[j,i]=1.0
-    return U
+    return gates.on_wires(gates.CZ, [a, b], n)
 
 def cell_gates(n):
     """list of (name, matrix) applied right-to-left = circuit order left-to-right"""
@@ -59,8 +39,7 @@ def cell_gates(n):
     Q=np.eye(N)
     for p in range(1,n): Q=cnot(n,0,p)@Q
     g.append(('Q',Q))
-    Ry=np.array([[np.cos(np.pi/(4*N)),-np.sin(np.pi/(4*N))],[np.sin(np.pi/(4*N)),np.cos(np.pi/(4*N))]])
-    A=one_q(Ry,n,0)
+    A=one_q(gates.Ry(np.pi/(2*N)),n,0)
     for p in range(1,n): A=cry(n,p,0,2**(n-1-p)*np.pi/N)@A
     g.append(('A',A))
     R=np.eye(N)
@@ -76,7 +55,7 @@ def build_cell(n):
     child=np.kron(np.eye(2),dct4(N//2)) if N>2 else np.eye(N)
     U=child@U
     U=cz(n,0,n-1)@U
-    U=one_q(np.array([[1,1],[1,-1]])/np.sqrt(2),n,0)@U
+    U=one_q(gates.H2,n,0)@U
     U=bitrot(n)@U
     return U
 

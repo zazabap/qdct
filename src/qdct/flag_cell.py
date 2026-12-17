@@ -23,13 +23,8 @@ Basis convention and elementary gates are those of qdct.dst_circuit (branch qubi
 first = most significant; sigma moves q_l behind q_{n-1}).
 """
 import numpy as np
-from qdct import dst_circuit as G          # one_q, cnot, cry, cz, bitrot
 
-Hm = np.array([[1, 1], [1, -1]])/np.sqrt(2)
-Xm = np.array([[0., 1], [1, 0]])
-Zm = np.diag([1., -1])
-def Rym(th):
-    return np.array([[np.cos(th/2), -np.sin(th/2)], [np.sin(th/2), np.cos(th/2)]])
+from qdct.gates import CNOT, CZ, H2, Ry, controlled, sigma
 
 # --------------------------------------------------------------- the gate list
 # A gate is a dict:
@@ -47,24 +42,24 @@ def gate_list(n):
     def level(l):
         m = n - l; N = 2**m; q = l
         if m == 1:                       # W_2(f) = H Ry(pi/4)^f ;  W_2(0)=C^II_2, W_2(1)=C^IV_2
-            add('Ry', l, 1, [q], Rym(np.pi/(2*N)), layer='A')
-            add('H', l, None, [q], Hm, layer='H')
+            add('Ry', l, 1, [q], Ry(np.pi/(2*N)), layer='A')
+            add('H', l, None, [q], H2, layer='H')
             return
         for p in range(l+1, n):                                    # Q : mirror pairing
-            add('CNOT', l, None, [q, p], G.cnot(2, 0, 1), layer='Q')
-        add('H', l, 0, [q], Hm, layer='Y0')                        # Y_0 = H
-        add('Ry', l, 1, [q], Rym(np.pi/(2*N)), layer='A')          # Y_1 = (I+R) A
+            add('CNOT', l, None, [q, p], CNOT, layer='Q')
+        add('H', l, 0, [q], H2, layer='Y0')                        # Y_0 = H
+        add('Ry', l, 1, [q], Ry(np.pi/(2*N)), layer='A')          # Y_1 = (I+R) A
         for p in range(l+1, n):
             th = 2**(n-1-p)*np.pi/N
-            add('CRy', l, 1, [p, q], G.cry(2, 0, 1, th), layer='A')
+            add('CRy', l, 1, [p, q], controlled(Ry(th)), layer='A')
         for p in range(l+1, n):
-            add('CNOT', l, 1, [q, p], G.cnot(2, 0, 1), layer='R')
+            add('CNOT', l, 1, [q, p], CNOT, layer='R')
         add('OR', l, None, [q], np.eye(2), kind='or', layer='OR')  # F_{l+1} = F_l OR q_l
         level(l+1)
         add('OR', l, None, [q], np.eye(2), kind='or', layer='OR')  # uncompute
-        add('CZ', l, 1, [q, n-1], np.real(G.cz(2, 0, 1)), layer='D')   # X_1 = (H x I)(I+D)
-        add('H', l, 1, [q], Hm, layer='X1')
-        add('sigma', l, None, list(range(l, n)), G.bitrot(m), kind='perm', layer='sigma')
+        add('CZ', l, 1, [q, n-1], CZ, layer='D')   # X_1 = (H x I)(I+D)
+        add('H', l, 1, [q], H2, layer='X1')
+        add('sigma', l, None, list(range(l, n)), sigma(m), kind='perm', layer='sigma')
     level(0)
     return g
 
@@ -103,11 +98,6 @@ def build_n(gl, n, f0):
         T = out.reshape([2]*n + [N])
     return T.reshape(N, N)
 
-def _ctrl(M, val):
-    """controlled-M with the control as first (most significant) wire, active on `val`"""
-    d = M.shape[0]; Z = np.zeros((d, d)); I = np.eye(d)
-    return np.block([[I, Z], [Z, M]]) if val == 1 else np.block([[M, Z], [Z, I]])
-
 OR3 = np.zeros((8, 8))                         # |f,b,a> -> |f,b,a xor (f or b)>
 for f in (0, 1):
     for b in (0, 1):
@@ -131,7 +121,7 @@ def build_rail(gl, n):
         elif x['flag'] is None:
             T = _apply(T, x['mat'], dw, K)
         else:
-            T = _apply(T, _ctrl(x['mat'], x['flag']), [l] + dw, K)
+            T = _apply(T, controlled(x['mat'], x['flag']), [l] + dw, K)
     T = T.reshape(2**K, 2*N)
     W = []; rest = T.copy()
     for f0 in (0, 1):

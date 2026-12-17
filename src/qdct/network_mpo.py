@@ -30,20 +30,13 @@ Provenance (what this file is and is not)
     dense C^IV.
 """
 import numpy as np
-import scipy.linalg as sla
 
 from qdct.core import dct4
-import qdct.contract_orders as co
-from qdct.contract_orders import Gate, Ry, CRy, CNOT, CZ, H2, sigma
+from qdct.gates import CNOT, CZ, H2, CRy, Gate, Ry, sigma
+from qdct.mpo import absorb_in, absorb_out, bonds, canon_right, compress, kept, tt_svd
+from qdct.qtt import layout, svd
 
 SIGMA_DENSE_MAX = 10          # sigma on more wires than this is kept symbolic (mat = None)
-
-
-def _svd(M):
-    try:
-        return sla.svd(M, full_matrices=False, lapack_driver="gesdd", check_finite=False)
-    except Exception:                                   # noqa: BLE001
-        return sla.svd(M, full_matrices=False, lapack_driver="gesvd")
 
 
 # ------------------------------------------------------------------ the gate list
@@ -122,13 +115,13 @@ def fast_cores(gate):
     if len(w) == 2:
         assert w[0] < w[1]
         T = gate.mat.reshape(2, 2, 2, 2).transpose(0, 2, 1, 3).reshape(4, 4)   # (o_a i_a),(o_b i_b)
-        U, S, Vh = np.linalg.svd(T)
+        U, S, Vh = svd(T)
         r = int(np.sum(S > 1e-14 * S[0]))
         first = (U[:, :r] * S[:r]).reshape(1, 2, 2, r)
         last = Vh[:r].reshape(r, 2, 2, 1)
         mid = np.einsum('ab,oi->aoib', np.eye(r), np.eye(2))
         return [first] + [mid] * (w[1] - w[0] - 1) + [last], a
-    return co.tt_svd(gate.mat, 'wire', 1e-14), a        # K: contiguous dense block (small)
+    return tt_svd(gate.mat, 'wire', 1e-14), a        # K: contiguous dense block (small)
 
 
 def apply_gates(gates, X, n):
@@ -240,17 +233,6 @@ def flip_for_in(G):
     return [np.ascontiguousarray(c.transpose(3, 1, 2, 0)) for c in G[::-1]]
 
 
-def canon_right_mpo(M):
-    """QR sweep right-to-left: sites 1..m-1 become right-isometric, center at site 0."""
-    M = list(M)
-    for s in range(len(M) - 1, 0, -1):
-        l, o, i, r = M[s].shape
-        Q, R = np.linalg.qr(M[s].reshape(l, o * i * r).T)
-        M[s] = Q.T.reshape(-1, o, i, r)
-        M[s - 1] = np.tensordot(M[s - 1], R.T, axes=([3], [0]))
-    return M
-
-
 def apply_dh_tail(M):
     """Exact sigma_l . (1 (x) M) followed by conjugated CZ(m-2, m-1) and H(m-1) on the last two
     output legs; local QR keeps m-2 left-isometric and places the center at m-1."""
@@ -282,10 +264,8 @@ def zipup_in_lr(M, G_rev, tol, cap=None):
         nl, _, _, rM, rG = Y.shape
         if s < m - 1:
             peak_raw = max(peak_raw, min(nl * 4, rM * rG))
-            U, S, Vh = _svd(Y.reshape(nl * 4, rM * rG))
-            keep = max(1, int(np.sum(S > tol * S[0])))
-            if cap is not None:
-                keep = min(keep, cap)
+            U, S, Vh = svd(Y.reshape(nl * 4, rM * rG))
+            keep = kept(S, tol, cap)
             peak_b = max(peak_b, keep)
             out[s] = U[:, :keep].reshape(nl, 2, 2, keep)
             C = (S[:keep, None] * Vh[:keep]).reshape(keep, rM, rG)
@@ -294,10 +274,8 @@ def zipup_in_lr(M, G_rev, tol, cap=None):
     # Trim the final bond (m-2, m-1) after contracting the non-isometric boundary tensor G_rev[m-1]
     if m >= 2:
         nl_last = out[m - 1].shape[0]
-        U, S, Vh = _svd(out[m - 1].reshape(nl_last, 4))
-        keep = max(1, int(np.sum(S > tol * S[0])))
-        if cap is not None:
-            keep = min(keep, cap)
+        U, S, Vh = svd(out[m - 1].reshape(nl_last, 4))
+        keep = kept(S, tol, cap)
         out[m - 2] = np.tensordot(out[m - 2], U[:, :keep] * S[:keep], axes=([3], [0]))
         out[m - 1] = Vh[:keep].reshape(keep, 2, 2, 1)
     return out, peak_b, peak_raw
@@ -315,9 +293,9 @@ def cell_recursion_mpo_gate(n, tol=1e-12, cap=None, log=None):
                 peak=1, peak_raw=1, peak_at=None, levels=[])
 
     def comp(M, what):
-        raw = max(co.bonds(M)) if len(M) > 1 else 1
-        M = compress_cap(M, tol, cap)
-        b = max(co.bonds(M)) if len(M) > 1 else 1
+        raw = max(bonds(M)) if len(M) > 1 else 1
+        M = compress(M, tol, cap)
+        b = max(bonds(M)) if len(M) > 1 else 1
         if b > info['peak']:
             info['peak'], info['peak_at'] = b, what
         info['peak_raw'] = max(info['peak_raw'], raw)
@@ -332,14 +310,14 @@ def cell_recursion_mpo_gate(n, tol=1e-12, cap=None, log=None):
         d, h = L[f'D{l}'][0], L[f'H{l}'][0]
         assert d.wires == (l, n - 1) and h.wires == (l,)
         G, _ = fast_cores(Gate(d.name, d.layer, (m - 2, m - 1), d.mat))
-        M = comp(co.absorb_out(M, G, m - 2), f'{d.layer}:{d.name}')
-        M = comp(co.absorb_out(M, [h.mat.reshape(1, 2, 2, 1)], m - 1), f'{h.layer}:{h.name}')
+        M = comp(absorb_out(M, G, m - 2), f'{d.layer}:{d.name}')
+        M = comp(absorb_out(M, [h.mat.reshape(1, 2, 2, 1)], m - 1), f'{h.layer}:{h.name}')
         for lay in (f'P{l}b', f'A{l}', f'P{l}a'):
             for x in L[lay][::-1]:
                 G, a = fast_cores(x)
-                M = comp(co.absorb_in(M, G, a - l), f'{x.layer}:{x.name}')
-        info['levels'].append(dict(level=l, wires=m, bonds=[int(b) for b in co.bonds(M)]))
-    info['final'] = [int(b) for b in co.bonds(M)]
+                M = comp(absorb_in(M, G, a - l), f'{x.layer}:{x.name}')
+        info['levels'].append(dict(level=l, wires=m, bonds=[int(b) for b in bonds(M)]))
+    info['final'] = [int(b) for b in bonds(M)]
     if log is not None:
         log.update(info)
     return M
@@ -369,36 +347,15 @@ def cell_recursion_mpo(n, tol=1e-12, cap=None, log=None, mode='pap'):
         else:
             steps = ((f'P{l}b', fan_mpo(m)), (f'A{l}', ladder_mpo(m)), (f'P{l}a', fan_mpo(m)))
         for tag, G in steps:
-            M = canon_right_mpo(M)
+            M = canon_right(M)
             M, b, raw = zipup_in_lr(M, flip_for_in(G), tol, cap=cap)
             if b > info['peak']:
                 info['peak'], info['peak_at'] = int(b), tag
             info['peak_raw'] = max(info['peak_raw'], int(raw))
-        info['levels'].append(dict(level=l, wires=m, bonds=[int(x) for x in co.bonds(M)]))
-    info['final'] = [int(x) for x in co.bonds(M)]
+        info['levels'].append(dict(level=l, wires=m, bonds=[int(x) for x in bonds(M)]))
+    info['final'] = [int(x) for x in bonds(M)]
     if log is not None:
         log.update(info)
-    return M
-
-
-def compress_cap(M, tol, cap=None):
-    """contract_orders.compress (QR right-to-left, SVD left-to-right, keep s_i > tol*s_0), plus an
-    optional hard cap.  cap=None is exactly contract_orders.compress."""
-    if cap is None:
-        return co.compress(M, tol)
-    M = list(M)
-    n = len(M)
-    for s in range(n - 1, 0, -1):
-        l, o, i, r = M[s].shape
-        Q, R = np.linalg.qr(M[s].reshape(l, o * i * r).T)
-        M[s] = Q.T.reshape(-1, o, i, r)
-        M[s - 1] = np.tensordot(M[s - 1], R.T, axes=([3], [0]))
-    for s in range(n - 1):
-        l, o, i, r = M[s].shape
-        U, S, Vh = _svd(M[s].reshape(l * o * i, r))
-        keep = min(cap, max(1, int(np.sum(S > tol * S[0]))))
-        M[s] = U[:, :keep].reshape(l, o, i, keep)
-        M[s + 1] = np.tensordot(S[:keep, None] * Vh[:keep], M[s + 1], axes=([1], [0]))
     return M
 
 
@@ -406,7 +363,6 @@ def to_qtt(M):
     """mirrored cores (l, out, in, r) -> the operator-as-state format of qdct.qtt, layout 'cl'
     (site p: output bit n-1-p = wire q_p, input bit p = wire q_{n-1-p}; d = out*2 + in), normalised
     to unit Frobenius norm exactly like qtt.dct4_mpo.  Pure reshape + one scalar; no recompression."""
-    from qdct.qtt import layout
     n = len(M)
     W = [c.reshape(c.shape[0], 4, c.shape[3]) for c in M]
     W[0] = W[0] * 2.0 ** (-n / 2.0)
@@ -453,17 +409,17 @@ def dct2_recursion_mpo(n, tol=1e-12, cap=None, log=None):
         last[0, 0, :, 0] = H2[0, :]
         last[1, 1, :, 0] = H2[1, :]
         ds.append(last)
-        info['peak_sum'] = max(info['peak_sum'], max(int(x) for x in co.bonds(ds)))
-        ds = canon_right_mpo(ds)
+        info['peak_sum'] = max(info['peak_sum'], max(int(x) for x in bonds(ds)))
+        ds = canon_right(ds)
         M2, b2, raw2 = zipup_in_lr(ds, flip_for_in(fan_mpo(m)), tol, cap=cap)
         info['peak'] = max(info['peak'], int(b2))
         info['peak_raw'] = max(info['peak_raw'], int(raw2))
-        info['levels'].append(dict(level=l, wires=m, bonds=[int(x) for x in co.bonds(M2)]))
+        info['levels'].append(dict(level=l, wires=m, bonds=[int(x) for x in bonds(M2)]))
         if l > 0:
-            M4 = canon_right_mpo(apply_dh_tail(M4))
+            M4 = canon_right(apply_dh_tail(M4))
             M4, b4, _ = zipup_in_lr(M4, flip_for_in(pap_mpo(m)), tol, cap=cap)
             info['peak_c4'] = max(info['peak_c4'], int(b4))
-    info['final'] = [int(x) for x in co.bonds(M2)]
+    info['final'] = [int(x) for x in bonds(M2)]
     if log is not None:
         log.update(info)
     return M2

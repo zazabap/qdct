@@ -33,55 +33,13 @@ and the best single-seed order (grow one block from one layer, absorbing a neigh
 or right) is found by exhaustive minimax over the interval lattice.
 """
 import numpy as np
+
 from qdct.core import dct4
-
-H2 = np.array([[1.0, 1.0], [1.0, -1.0]]) / np.sqrt(2)
-CNOT = np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1], [0, 0, 1, 0]], dtype=float)  # (ctrl, targ)
-CZ = np.diag([1.0, 1.0, 1.0, -1.0])
-
-
-def Ry(th):
-    return np.array([[np.cos(th / 2), -np.sin(th / 2)], [np.sin(th / 2), np.cos(th / 2)]])
-
-
-def CRy(th):
-    """controlled R_y, wire order (target, control)"""
-    U = np.eye(4)
-    U[np.ix_([1, 3], [1, 3])] = Ry(th)          # control bit (second wire) = 1
-    return U
-
-
-def sigma(m):
-    """bit rotation on m wires: the first wire moves to the last position"""
-    d = 2 ** m
-    U = np.zeros((d, d))
-    for i in range(d):
-        bits = [(i >> (m - 1 - w)) & 1 for w in range(m)]
-        U[sum(bits[w] << (m - 1 - ((w - 1) % m)) for w in range(m)), i] = 1.0
-    return U
+from qdct.gates import CNOT, CZ, H2, CRy, Gate, Ry, on_wires, sigma
+from qdct.mpo import absorb_in, absorb_out, bonds, compress, pairing_axes, tt_svd
 
 
 # ------------------------------------------------------------------ STEP 1: the network
-class Gate:
-    def __init__(self, name, layer, wires, mat):
-        self.name, self.layer, self.wires, self.mat = name, layer, tuple(wires), mat
-
-    def span_dense(self):
-        """dense matrix on the contiguous span min(wires)..max(wires), big-endian"""
-        a, b = min(self.wires), max(self.wires)
-        m, k = b - a + 1, len(self.wires)
-        T = self.mat.reshape([2] * (2 * k))
-        rest = [w for w in range(a, b + 1) if w not in self.wires]
-        full = np.eye(2 ** len(rest)).reshape([2] * (2 * len(rest)))
-        # axes: gate outs, rest outs, gate ins, rest ins  ->  span outs, span ins
-        X = np.tensordot(T, full, axes=0)
-        cur = ([('o', w) for w in self.wires] + [('i', w) for w in self.wires]
-               + [('o', w) for w in rest] + [('i', w) for w in rest])
-        want = [('o', w) for w in range(a, b + 1)] + [('i', w) for w in range(a, b + 1)]
-        X = np.transpose(X, [cur.index(t) for t in want])
-        return X.reshape(2 ** m, 2 ** m), a
-
-
 def network(n):
     """the two-level network as a list of gates in circuit order (first applied first)"""
     N = 2 ** n
@@ -114,93 +72,15 @@ LAYERS = ['P0a', 'A0', 'P0b', 'P1a', 'A1', 'P1b', 'K', 'D1', 'H1', 'S1', 'D0', '
 
 
 def embed(gate, n):
-    D, a = gate.span_dense()
-    m = int(round(np.log2(D.shape[0])))
-    return np.kron(np.kron(np.eye(2 ** a), D), np.eye(2 ** (n - a - m)))
+    """the gate as a dense matrix on all n wires"""
+    return on_wires(gate.mat, gate.wires, n)
 
 
-# ------------------------------------------------------------------ MPO machinery
-# core: (left bond, out, in, right bond)
-def tt_svd(T, pairing, tol):
-    """dense 2^m x 2^m matrix -> MPO cores.  pairing = 'wire' (out_s, in_s) or 'mirror'
-    (out_s, in_{m-1-s})."""
-    m = int(round(np.log2(T.shape[0])))
-    perm = []
-    for s in range(m):
-        perm += [s, m + (s if pairing == 'wire' else m - 1 - s)]
-    psi = np.transpose(T.reshape([2] * (2 * m)), perm).reshape(1, -1)
-    cores, chi = [], 1
-    for s in range(m - 1):
-        U, S, Vh = np.linalg.svd(psi.reshape(chi * 4, -1), full_matrices=False)
-        keep = max(1, int(np.sum(S > tol * S[0])))
-        cores.append(U[:, :keep].reshape(chi, 2, 2, keep))
-        psi, chi = S[:keep, None] * Vh[:keep], keep
-    cores.append(psi.reshape(chi, 2, 2, 1))
-    return cores
-
-
-def to_dense(cores, pairing):
-    m = len(cores)
-    A = cores[0][0]                                   # (o, i, r)
-    for c in cores[1:]:
-        A = np.tensordot(A, c, axes=([-1], [0]))
-    A = A[..., 0]
-    perm = []
-    for s in range(m):
-        perm += [s, m + (s if pairing == 'wire' else m - 1 - s)]
-    return np.transpose(A, np.argsort(perm)).reshape(2 ** m, 2 ** m)
-
-
+# ------------------------------------------------------------------ the contraction
 def gate_cores(gate):
     """exact wire MPO of one gate on its span; returns (cores, first wire)"""
     D, a = gate.span_dense()
     return tt_svd(D, 'wire', 1e-14), a
-
-
-def absorb_out(M, G, a):
-    """G (wire cores on wires a..) applied AFTER M: acts on the output legs, wire w on site w"""
-    M = list(M)
-    for k, c in enumerate(G):
-        s = a + k
-        T = np.einsum('aopb,cpid->acoibd', c, M[s])
-        sh = T.shape
-        M[s] = T.reshape(sh[0] * sh[1], 2, 2, sh[4] * sh[5])
-    return M
-
-
-def absorb_in(M, G, a):
-    """G (wire cores on wires a..) applied BEFORE M: acts on the input legs, wire w on site
-    n-1-w, so the gate chain is laid on the sites in reverse and its bonds are flipped"""
-    M = list(M)
-    n = len(M)
-    for k, c in enumerate(G):
-        s = n - 1 - (a + k)
-        T = np.einsum('aopb,dpic->acoibd', M[s], c)   # gate's left bond faces right
-        sh = T.shape
-        M[s] = T.reshape(sh[0] * sh[1], 2, 2, sh[4] * sh[5])
-    return M
-
-
-def bonds(M):
-    return [c.shape[3] for c in M[:-1]]
-
-
-def compress(M, tol):
-    """QR sweep right to left, then SVD sweep left to right with s_i > tol * s_0"""
-    M = list(M)
-    n = len(M)
-    for s in range(n - 1, 0, -1):
-        l, o, i, r = M[s].shape
-        Q, R = np.linalg.qr(M[s].reshape(l, o * i * r).T)
-        M[s] = Q.T.reshape(-1, o, i, r)
-        M[s - 1] = np.tensordot(M[s - 1], R.T, axes=([3], [0]))
-    for s in range(n - 1):
-        l, o, i, r = M[s].shape
-        U, S, Vh = np.linalg.svd(M[s].reshape(l * o * i, r), full_matrices=False)
-        keep = max(1, int(np.sum(S > tol * S[0])))
-        M[s] = U[:, :keep].reshape(l, o, i, keep)
-        M[s + 1] = np.tensordot(S[:keep, None] * Vh[:keep], M[s + 1], axes=([1], [0]))
-    return M
 
 
 class Run:
@@ -302,10 +182,7 @@ ORDERS = [('(i) left to right from P0', order_i), ('(ii) right to left from S0',
 # ------------------------------------------------------------------ exhaustive check
 def schmidt_bonds(T, tol, pairing='mirror'):
     m = int(round(np.log2(T.shape[0])))
-    perm = []
-    for s in range(m):
-        perm += [s, m + (s if pairing == 'wire' else m - 1 - s)]
-    A = np.transpose(T.reshape([2] * (2 * m)), perm)
+    A = np.transpose(T.reshape([2] * (2 * m)), pairing_axes(m, pairing))
     out = []
     for c in range(1, m):
         S = np.linalg.svd(A.reshape(4 ** c, -1), compute_uv=False)

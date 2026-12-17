@@ -23,7 +23,7 @@ import numpy as np
 
 from qdct import network_mpo as nm
 from qdct import qtt
-from qdct.contract_orders import to_dense
+from qdct.mpo import to_dense
 
 _BUILDERS = {
     ("dct", 2): nm.dct2_recursion_mpo, ("dct", 3): nm.dct3_recursion_mpo, ("dct", 4): nm.cell_recursion_mpo,
