@@ -1,0 +1,68 @@
+# Publishes to PyPI when a release is published on GitHub.  Started by hand (Actions, Release, "Run workflow")
+# it is a rehearsal: it builds and tests everything and publishes nothing.
+#
+# Once, before the first release: on PyPI, under "Publishing", add a pending trusted publisher with
+#     project qdct, owner zazabap, repository qdct, workflow release.yml, environment pypi
+# No password or token is stored here.
+#
+# For each release:
+#   1. set the version in pyproject.toml and CITATION.cff, and the date in CHANGELOG.md
+#   2. for the first one: remove the classifier "Private :: Do Not Upload" and "not on PyPI yet" in README.md
+#   3. push, then publish a GitHub release with the tag v<version>
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Check that the repository is ready for this release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        shell: python
+        run: |
+          import os, pathlib, sys, tomllib
+          project = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]
+          tag, version, problems = os.environ["TAG"], project["version"], []
+          if tag and tag != f"v{version}":
+              problems.append(f"the tag is {tag}, but the version in pyproject.toml is {version}")
+          if any("Do Not Upload" in line for line in project["classifiers"]):
+              problems.append('pyproject.toml still has the classifier "Private :: Do Not Upload"')
+          if "not on PyPI yet" in pathlib.Path("README.md").read_text():
+              problems.append('README.md still says "not on PyPI yet"')
+          if "(not released)" in pathlib.Path("CHANGELOG.md").read_text():
+              problems.append('CHANGELOG.md still says "(not released)"')
+          for problem in problems:
+              print(f"::{'error' if tag else 'warning'}::{problem}")
+          sys.exit(bool(tag and problems))
+
+  ci:
+    needs: ready
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    if: github.event_name == 'release'
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write           # trusted publishing: PyPI accepts this workflow instead of a token
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
