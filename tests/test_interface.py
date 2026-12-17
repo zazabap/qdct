@@ -114,6 +114,18 @@ def test_building_uses_one_blas_thread_and_restores_the_setting(kind, type, monk
     assert seen and set(seen) == {1}
 
 
+@pytest.mark.parametrize("kind, type, left, right, shift", [("dct", 2, 1, 1, 0), ("dst", 2, 3, 3, 1),
+                                                            ("dct", 4, 1, 3, 0.5), ("dst", 4, 3, 1, 0.5)])
+def test_boundary_conditions(kind, type, left, right, shift):
+    """The table in the README: corner 1 is a Neumann end, corner 3 a Dirichlet end."""
+    N = 64
+    A = 2 * np.eye(N) - np.eye(N, k=1) - np.eye(N, k=-1)
+    A[0, 0], A[-1, -1] = left, right
+    W = make(kind, 6, type).to_dense()
+    eigenvalues = 4 * np.sin(np.pi * (np.arange(N) + shift) / (2 * N)) ** 2
+    np.testing.assert_allclose(W @ A @ W.T, np.diag(eigenvalues), atol=1e-12)
+
+
 # ------------------------------------------------------------------ part of a longer chain
 @pytest.mark.parametrize("kind, type", SIX)
 @pytest.mark.parametrize("before, n, after", [(0, 3, 4), (2, 4, 3), (4, 3, 0), (3, 1, 3), (1, 1, 0)])
@@ -260,7 +272,7 @@ def test_errors(call, error, message):
 def test_readme_example(capsys):
     text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     names = {}
-    first, second = re.findall(r"```python\n(.*?)```", text, re.S)
+    first, second, third = re.findall(r"```python\n(.*?)```", text, re.S)
     exec(first, names)
     assert "<DCT-IV on 2^12 points, max bond 40>" in capsys.readouterr().out
     points = (np.arange(4096) + 0.5) / 4096
@@ -269,3 +281,5 @@ def test_readme_example(capsys):
     exec(second, names)
     W, Y = names["W"], names["Y"]
     assert ops.rel_diff(Y, (W @ names["g"]) + (W @ names["h"])) < 1e-11
+    exec(third, names)
+    assert ops.rel_diff(names["y"], names["W"] @ names["f"]) < 1e-11

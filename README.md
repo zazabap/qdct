@@ -78,6 +78,36 @@ Y = W.apply(W.apply(F, start=0), start=20)                      # the two-dimens
 
 [examples/heat_2d.py](https://github.com/zazabap/qdct/blob/main/examples/heat_2d.py) solves the heat equation this way on 2<sup>14</sup> × 2<sup>14</sup> points.
 
+The entry (*i*, *j*) of such a tensor train is `qdct.evaluate(Y, (i << 20) + j)`. Use Python integers for
+indices of 64 bits or more: those of NumPy overflow without an error.
+
+### Boundary conditions
+
+Each transform diagonalizes the second difference with one pair of boundary conditions. On the points
+(*j* + 1/2)/N with N = 2<sup>n</sup>, the matrix of −u″ times 1/N² has −1 next to the diagonal and 2 on it, except in
+the two corners: 1 at a Neumann end (u′ = 0) and 3 at a Dirichlet end (u = 0). With *k* = 0, …, N − 1:
+
+| Left | Right | Transform | Eigenvalues |
+|---|---|---|---|
+| Neumann | Neumann | `dct_mpo(n, type=2)` | 4 sin²(π*k* / 2N) |
+| Dirichlet | Dirichlet | `dst_mpo(n, type=2)` | 4 sin²(π(*k* + 1) / 2N) |
+| Neumann | Dirichlet | `dct_mpo(n, type=4)` | 4 sin²(π(2*k* + 1) / 4N) |
+| Dirichlet | Neumann | `dst_mpo(n, type=4)` | 4 sin²(π(2*k* + 1) / 4N) |
+
+### The cores in other code
+
+Core `s` of `W.cores` holds the output bit of weight 2<sup>n−1−s</sup> and the input bit of weight 2<sup>s</sup>: the output
+runs from its most significant bit, the input from its least significant one. `W @ f` takes care of this.
+To contract the cores yourself, reverse the input tensor train first:
+
+```python
+W = qdct.dct_mpo(20)
+f = qdct.from_function(lambda x: np.exp(-40 * (x - 0.3) ** 2), 20)
+r = [c.transpose(2, 1, 0) for c in reversed(f)]                 # least significant bit first
+y = [np.einsum("aoib,cid->acobd", w, c).reshape(w.shape[0] * c.shape[0], 2, -1)
+     for w, c in zip(W.cores, r)]                               # W @ f before the compression
+```
+
 ### Accuracy
 
 `tol` is a relative error in the Frobenius norm. For a transform this is an average over the inputs, not
