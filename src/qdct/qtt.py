@@ -16,6 +16,8 @@ import scipy.linalg as sla
 
 # ------------------------------------------------------------------ basic MPS algebra
 def svd(M):
+    """Thin SVD, for the whole package.  SciPy's and not NumPy's: a few singular values of the transforms
+    lie at 1e-14 of the largest, and the bonds quoted in the paper at that tolerance were counted with it."""
     try:
         return sla.svd(M, full_matrices=False, lapack_driver="gesdd", check_finite=False)
     except Exception:                                   # noqa: BLE001

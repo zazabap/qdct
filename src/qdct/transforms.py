@@ -20,6 +20,7 @@ import warnings
 from dataclasses import dataclass
 
 import numpy as np
+from threadpoolctl import ThreadpoolController
 
 from qdct import network_mpo as nm
 from qdct import qtt
@@ -30,6 +31,9 @@ _BUILDERS = {
     ("dst", 2): nm.dst2_recursion_mpo, ("dst", 3): nm.dst3_recursion_mpo, ("dst", 4): nm.dst4_recursion_mpo,
 }
 _WORKING_TOL = 1e-14        # of the contraction of the gate network; the result is then rounded to tol
+# NumPy and SciPy can each bring a BLAS with its own threads.  Building a transform alternates between the
+# two on small matrices, which on default settings took up to 40 times longer than on one thread.
+_BLAS = ThreadpoolController()
 _SAMPLED_BITS = 10          # up to this many bits from_function samples every point
 
 
@@ -155,8 +159,9 @@ def _transform(kind, n, type, tol):
     _check_tol(tol)
     if (kind, type) not in _BUILDERS:
         raise ValueError(f"type must be 2, 3 or 4, got {type!r}")
-    cores = _BUILDERS[kind, type](n, _WORKING_TOL)
-    cores, _ = qtt.compress([c.reshape(c.shape[0], 4, c.shape[3]) for c in cores], tol)
+    with _BLAS.limit(limits=1, user_api="blas"):
+        cores = _BUILDERS[kind, type](n, _WORKING_TOL)
+        cores, _ = qtt.compress([c.reshape(c.shape[0], 4, c.shape[3]) for c in cores], tol)
     return TransformMPO(kind, type, n, [c.reshape(c.shape[0], 2, 2, c.shape[2]) for c in cores])
 
 

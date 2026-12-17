@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import scipy.fft as sfft
+from threadpoolctl import threadpool_info, threadpool_limits
 
 import qdct
 from qdct import qtt
@@ -79,6 +80,20 @@ def test_constant_input_type_ii(n, limit):
     k = np.arange(2000)
     y = qdct.dct_mpo(n, type=2) @ ([np.full((1, 2, 1), 0.5**0.5)] * n)
     assert np.linalg.norm(entries(y, k) - (k == 0)) < limit
+
+
+@pytest.mark.parametrize("kind, type", SIX)
+def test_building_uses_one_blas_thread_and_restores_the_setting(kind, type, monkeypatch):
+    def threads():
+        return [lib["num_threads"] for lib in threadpool_info() if lib["user_api"] == "blas"]
+
+    seen, compress = [], qtt.compress
+    monkeypatch.setattr(qtt, "compress", lambda *a: seen.extend(threads()) or compress(*a))
+    with threadpool_limits(2, user_api="blas"):
+        before = threads()
+        make(kind, 4, type)
+        assert threads() == before
+    assert seen and set(seen) == {1}
 
 
 def test_repr_and_defaults():
