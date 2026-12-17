@@ -9,7 +9,7 @@ import scipy.fft as sfft
 from threadpoolctl import threadpool_info, threadpool_limits
 
 import qdct
-from qdct import qtt
+from qdct.tt import ops
 
 SIX = [(kind, type) for kind in ("dct", "dst") for type in (2, 3, 4)]
 
@@ -28,7 +28,7 @@ def gaussian(x):
 
 def entries(f, js):
     """Entries of a tensor train at the integers js, without forming the vector."""
-    return qtt.eval_mps(f, np.asarray(js)[:, None] >> np.arange(len(f) - 1, -1, -1) & 1)
+    return ops.eval_mps(f, np.asarray(js)[:, None] >> np.arange(len(f) - 1, -1, -1) & 1)
 
 
 # ------------------------------------------------------------------ the transforms
@@ -86,14 +86,14 @@ def test_constant_row(n):
     alternating = product(1, 1)[1:] + [np.array([1.0, -1.0]).reshape(1, 2, 1) / np.sqrt(2)]
     for kind, x, y in (("dct", constant, first), ("dst", alternating, last)):
         W = make(kind, n, 2)
-        assert qtt.rel_diff(W @ x, y) < 5e-12
-        assert qtt.rel_diff(W.T @ y, x) < 5e-12
+        assert ops.rel_diff(W @ x, y) < 5e-12
+        assert ops.rel_diff(W.T @ y, x) < 5e-12
 
 
 @pytest.mark.parametrize("kind, type", SIX)
 def test_inverse_at_large_n(kind, type):
     W, f = make(kind, 32, type), qdct.from_function(gaussian, 32)
-    assert qtt.rel_diff(W.T @ (W @ f), f) < 1e-11
+    assert ops.rel_diff(W.T @ (W @ f), f) < 1e-11
 
 
 @pytest.mark.parametrize("n", [2, 5, 16])
@@ -108,8 +108,8 @@ def test_building_uses_one_blas_thread_and_restores_the_setting(kind, type, monk
     def threads():
         return [lib["num_threads"] for lib in threadpool_info() if lib["user_api"] == "blas"]
 
-    seen, compress = [], qtt.compress
-    monkeypatch.setattr(qtt, "compress", lambda *a: seen.extend(threads()) or compress(*a))
+    seen, compress = [], ops.compress
+    monkeypatch.setattr(ops, "compress", lambda *a: seen.extend(threads()) or compress(*a))
     with threadpool_limits(2, user_api="blas"):
         before = threads()
         make(kind, 4, type)
@@ -143,7 +143,7 @@ def test_part_of_a_chain_keeps_the_tolerance(tol):
     exact = sfft.dct(f, norm="ortho", axis=0).reshape(-1)
     assert np.linalg.norm(qdct.to_vector(got) - exact) < 1.1 * tol * np.linalg.norm(exact)
     tighter = qdct.dct_mpo(8).apply(qdct.from_vector(f.reshape(-1), 1e-14), tol / 1e3, start=0)
-    assert max(qtt.bonds(got)) < max(qtt.bonds(tighter))
+    assert max(ops.bonds(got)) < max(ops.bonds(tighter))
 
 
 def test_two_variables_at_large_n():
@@ -151,7 +151,7 @@ def test_two_variables_at_large_n():
     f, g = (qdct.from_function(lambda x, c=c: np.exp(-40 * (x - c) ** 2), 24) for c in (0.3, 0.6))
     W, V = qdct.dct_mpo(24), qdct.dst_mpo(24, type=4)
     y = V.apply(W.apply(f + g, start=0), start=24)
-    assert qtt.rel_diff(y, (W @ f) + (V @ g)) < 1e-11
+    assert ops.rel_diff(y, (W @ f) + (V @ g)) < 1e-11
     assert y[24].shape[0] == 1
 
 
@@ -188,9 +188,9 @@ def test_from_function_warns_if_not_resolved(g):
 def test_from_vector_compresses():
     x = np.sin(np.arange(1024) / 100)
     f = qdct.from_vector(x)
-    assert max(qtt.bonds(f)) == 2
+    assert max(ops.bonds(f)) == 2
     np.testing.assert_allclose(qdct.to_vector(f), x, atol=1e-12)
-    assert max(qtt.bonds(qdct.from_vector(np.zeros(1024)))) == 1
+    assert max(ops.bonds(qdct.from_vector(np.zeros(1024)))) == 1
 
 
 # ------------------------------------------------------------------ wrong input
@@ -226,4 +226,4 @@ def test_readme_example(capsys):
     np.testing.assert_allclose(qdct.to_vector(names["x"]), gaussian(points), atol=1e-10)
     exec(second, names)
     W, Y = names["W"], names["Y"]
-    assert qtt.rel_diff(Y, (W @ names["g"]) + (W @ names["h"])) < 1e-11
+    assert ops.rel_diff(Y, (W @ names["g"]) + (W @ names["h"])) < 1e-11

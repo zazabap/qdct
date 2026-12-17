@@ -3,13 +3,16 @@
 Two pairings of the output and input bits on the sites occur: 'wire' (site s holds output wire s and
 input wire s) and 'mirror' (output wire s and input wire m-1-s, the pairing of the transforms).
 
-Truncation here keeps, bond by bond, the singular values s_i > tol * s_0.  qdct.qtt.compress follows
-another rule: it bounds the relative Frobenius error of the whole chain.  The bonds quoted in the
-paper for the gate networks belong to the first rule, the tolerance of the public interface is the second.
-"""
+There are two rules of truncation.  compress keeps, bond by bond, the singular values s_i > tol * s_0: the
+bonds quoted in the paper for the gate networks are counted this way.  round_to bounds the relative
+Frobenius error of the whole operator, as qdct.tt.ops.compress does for a tensor train: this is the
+tolerance of the public interface.
+
+The other format of an operator, with three-index cores and a list of sites, is in qdct.tt.sites."""
 import numpy as np
 
-from qdct.qtt import svd
+from qdct.tt import ops
+from qdct.tt.ops import svd
 
 
 def bonds(M):
@@ -95,3 +98,56 @@ def compress(M, tol, cap=None):
         M[s] = U[:, :keep].reshape(l, o, i, keep)
         M[s + 1] = np.tensordot(S[:keep, None] * Vh[:keep], M[s + 1], axes=([1], [0]))
     return M
+
+
+def flat(M):
+    """the cores as those of a tensor train, (left, 2 * out + in, right)"""
+    return [c.reshape(c.shape[0], 4, c.shape[3]) for c in M]
+
+
+def unflat(W):
+    """the inverse of flat"""
+    return [c.reshape(c.shape[0], 2, 2, c.shape[2]) for c in W]
+
+
+def round_to(M, tol):
+    """compression with a relative Frobenius error of at most tol for the whole operator"""
+    return unflat(ops.compress(flat(M), tol)[0])
+
+
+# ------------------------------------------------------------------ action on tensor trains
+def contract(M, f):
+    """The MPO M in the mirror pairing times the tensor train f, without truncation.  The cores of f are
+    taken in reverse, as the input runs from its least significant bit: a bond left of f ends up on the
+    right, and the other way round."""
+    out = []
+    for w, a in zip(M, ops.reverse(f)):
+        c = np.einsum("aoib,cid->acobd", w, a, optimize=True)
+        out.append(c.reshape(w.shape[0] * a.shape[0], 2, w.shape[3] * a.shape[2]))
+    return out
+
+
+def apply_inside(M, f, tol, start):
+    """The MPO M in the mirror pairing on the bits start, ..., start + len(M) - 1 of the tensor train f,
+    compressed to tol.  The product exchanges the two bonds that join these bits to the rest, so the bonds
+    become sites of the chain and are moved past the bits, back to their sides.  The rest is kept
+    orthogonal, so an error made on the block is the error of the whole; each of the four truncating
+    sweeps gets a quarter of tol."""
+    n, tol = len(M), tol / 4
+    left = ops.canon_left(f[:start + 1])
+    block = [left.pop(), *f[start + 1:start + n]]
+    right = ops.canon_left(ops.reverse([block.pop(), *f[start + n:]]))
+    block.append(ops.reverse([right.pop()])[0])
+    right = ops.reverse(right)
+    dl, dr = block[0].shape[0], block[-1].shape[2]
+    chain = [np.eye(dr)[None], *contract(M, block), np.eye(dl)[:, :, None]]
+    chain, _ = ops.compress(chain, tol)
+    drop = tol * np.linalg.norm(chain[0]) / np.sqrt(n + 1)
+    for s in range(n):                                  # the right bond, from the left end
+        chain[s], chain[s + 1] = ops.swap(chain[s], chain[s + 1], drop, "right")
+    for s in range(n, -1, -1):                          # the left bond, from the right end
+        chain[s], chain[s + 1] = ops.swap(chain[s], chain[s + 1], drop, "left")
+    first, *out, last = chain
+    out[0] = np.tensordot(first[0], out[0], 1)
+    out[-1] = np.tensordot(out[-1], last[:, :, 0], 1)
+    return ops.compress(left + out + right, tol)[0]

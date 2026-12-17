@@ -26,15 +26,16 @@ Provenance (what this file is and is not)
          then 46 against 44).  Before each truncation the bond is the product of the two bonds being
          merged, up to 4 chi (2 chi in mode 'layers'): 'peak_raw' in the log.
   * The legacy gate-by-gate contraction is retained as mode='gate' (cell_recursion_mpo_gate).
-  * NOT used to build the MPO: qtt.dct4_mpo / qtt.phase_mpo (phase-MPO route) and TT-SVD of the
+  * NOT used to build the MPO: phase.dct4_mpo / phase.phase_mpo (phase-MPO route) and TT-SVD of the
     dense C^IV.
 """
 import numpy as np
 
 from qdct.circuits.reference import dct4
 from qdct.circuits.gates import CNOT, CZ, H2, CRy, Gate, Ry, sigma
-from qdct.mpo import absorb_in, absorb_out, bonds, canon_right, compress, kept, tt_svd
-from qdct.qtt import layout, svd
+from qdct.tt.mpo import absorb_in, absorb_out, bonds, canon_right, compress, kept, tt_svd
+from qdct.tt.ops import svd
+from qdct.tt.sites import to_sites
 
 SIGMA_DENSE_MAX = 10          # sigma on more wires than this is kept symbolic (mat = None)
 
@@ -359,19 +360,9 @@ def cell_recursion_mpo(n, tol=1e-12, cap=None, log=None, mode='pap'):
     return M
 
 
-def to_qtt(M):
-    """mirrored cores (l, out, in, r) -> the operator-as-state format of qdct.qtt, layout 'cl'
-    (site p: output bit n-1-p = wire q_p, input bit p = wire q_{n-1-p}; d = out*2 + in), normalised
-    to unit Frobenius norm exactly like qtt.dct4_mpo.  Pure reshape + one scalar; no recompression."""
-    n = len(M)
-    W = [c.reshape(c.shape[0], 4, c.shape[3]) for c in M]
-    W[0] = W[0] * 2.0 ** (-n / 2.0)
-    return W, layout(n, 'cl')
-
-
 def network_base(n, tol=1e-14, cap=None, log=None, mode='pap'):
-    """(W0, sites) drop-in for qtt.dct4_mpo(n, 'cl', tol), from the gate network."""
-    return to_qtt(cell_recursion_mpo(n, tol, cap, log, mode=mode))
+    """(W0, sites) drop-in for phase.dct4_mpo(n, 'cl', tol), from the gate network."""
+    return to_sites(cell_recursion_mpo(n, tol, cap, log, mode=mode))
 
 
 # ------------------------------------------------------------------ types II, III and sines (no ancillas)
