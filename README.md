@@ -2,17 +2,33 @@
 
 Quantum discrete cosine and sine transforms as matrix product operators (MPOs).
 
-The package builds the $2^n$-point DCT and DST of types II, III and IV as radix-2 gate networks on
-$n$ wires and contracts them, without ancillas, into MPOs of small bond dimension: for the DCT-IV at
-tolerance $10^{-14}$ it is 44 at every size run from $n = 10$ to $n = 64$.
-The construction never forms a $2^n \times 2^n$ matrix. Everything runs on NumPy and SciPy.
+The package gives the DCT and DST of types II, III and IV on $2^n$ points as MPOs of small bond dimension
+and applies them to tensor trains (also called matrix product states, or quantized tensor trains). It
+contracts the MPOs from radix-2 gate networks on $n$ wires, without ancillas and without ever forming a
+$2^n \times 2^n$ matrix. At the default tolerance of $10^{-12}$ the largest bond is 40 for type IV and 41 for
+types II and III, at every size tested from $n = 10$ to $n = 60$.
+
+## When to use it
+
+For functions on more points than you can store that still have a tensor train of small bond, as smooth
+functions do. The cost grows with the bonds and with $n$, not with the number of points $2^n$:
+
+| $n$ | 12 | 20 | 40 | 60 |
+|---|---|---|---|---|
+| build the DCT-II | 0.05 s | 0.3 s | 1.7 s | 4.2 s |
+| apply it to a Gaussian | 0.01 s | 0.03 s | 0.04 s | 0.05 s |
+
+(AMD Ryzen 5 9600X.) While the vector fits in memory, `scipy.fft` is the simpler choice, and at $2^{20}$ points
+it is faster too. Data without such structure, noise for example, has large bonds and gains nothing.
 
 ## Install
 
-From a checkout of this repository:
+The package is not on PyPI yet. It needs Python 3.11 or newer; NumPy, SciPy and threadpoolctl are
+installed with it.
 
 ```
-pip install -e .
+git clone https://github.com/zazabap/qdct.git
+pip install ./qdct
 ```
 
 ## Example
@@ -101,10 +117,18 @@ sites, exists only in this one. `to_sites` and `from_sites` in `qdct.tt.sites` c
 
 ## Tests
 
+In a checkout of the repository:
+
 ```
 pip install -e ".[dev]"
 pytest
 ```
+
+Changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Citation
+
+Until the paper is out, please cite the software, with the metadata in [CITATION.cff](CITATION.cff).
 
 ## License
 
