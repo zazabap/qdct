@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 import scipy.fft as sfft
 
-from qdct import core
+from qdct.circuits import reference
 from qdct import network_mpo as nm
 from qdct import qtt
 from qdct.mpo import to_dense
@@ -16,7 +16,7 @@ SIX = [("dct4", nm.cell_recursion_mpo), ("dst4", nm.dst4_recursion_mpo),
 @pytest.mark.parametrize("name, build", SIX)
 @pytest.mark.parametrize("n", [4, 6, 8])
 def test_six_transforms(name, build, n):
-    np.testing.assert_allclose(to_dense(build(n, 1e-14), "mirror"), getattr(core, name)(2**n), atol=1e-13)
+    np.testing.assert_allclose(to_dense(build(n, 1e-14), "mirror"), getattr(reference, name)(2**n), atol=1e-13)
 
 
 @pytest.mark.parametrize("mode", ["pap", "layers", "gate"])
@@ -24,7 +24,7 @@ def test_contraction_modes_agree(mode):
     info = {}
     M = nm.cell_recursion_mpo(8, 1e-12, log=info, mode=mode)
     assert info["final"] == [4, 16, 32, 36, 32, 16, 4]
-    np.testing.assert_allclose(to_dense(M, "mirror"), core.dct4(256), atol=1e-11)
+    np.testing.assert_allclose(to_dense(M, "mirror"), reference.dct4(256), atol=1e-11)
 
 
 def test_unknown_mode():

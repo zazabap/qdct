@@ -2,10 +2,10 @@
 import numpy as np
 import pytest
 
-from qdct import flag_cell as fc
-from qdct.contract_orders import embed, network
-from qdct.core import dct2, dct3, dct4, dst4
-from qdct.dst_circuit import build_cell, build_cell_dst
+from qdct.circuits import flag_cell as fc
+from qdct.circuits.contract_orders import embed, network
+from qdct.circuits.reference import dct2, dct3, dct4, dst4
+from qdct.circuits.dst_circuit import build_cell, build_cell_dst
 
 SIZES = range(2, 7)
 

@@ -34,8 +34,8 @@ or right) is found by exhaustive minimax over the interval lattice.
 """
 import numpy as np
 
-from qdct.core import dct4
-from qdct.gates import CNOT, CZ, H2, CRy, Gate, Ry, on_wires, sigma
+from qdct.circuits.reference import dct4
+from qdct.circuits.gates import CNOT, CZ, H2, CRy, Gate, Ry, on_wires, sigma
 from qdct.mpo import absorb_in, absorb_out, bonds, compress, pairing_axes, tt_svd
 
 

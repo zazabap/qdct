@@ -31,8 +31,8 @@ Provenance (what this file is and is not)
 """
 import numpy as np
 
-from qdct.core import dct4
-from qdct.gates import CNOT, CZ, H2, CRy, Gate, Ry, sigma
+from qdct.circuits.reference import dct4
+from qdct.circuits.gates import CNOT, CZ, H2, CRy, Gate, Ry, sigma
 from qdct.mpo import absorb_in, absorb_out, bonds, canon_right, compress, kept, tt_svd
 from qdct.qtt import layout, svd
 
