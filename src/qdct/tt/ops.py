@@ -166,12 +166,17 @@ def realify(X, take="re"):
 def eval_mps(A, bits):
     """bits: (M, P) int array of physical indices.  Returns the M entries."""
     M = bits.shape[0]
-    out = np.empty(M, dtype=A[0].dtype)
+    dtype = np.result_type(*{c.dtype for c in A})
+    out = np.empty(M, dtype=dtype)
     for i0 in range(0, M, 20000):
         b = bits[i0:i0 + 20000]
-        v = np.ones((b.shape[0], 1), dtype=A[0].dtype)
+        v = np.ones((b.shape[0], 1), dtype=dtype)
         for s, c in enumerate(A):
-            v = np.einsum("ml,lmr->mr", v, c[:, b[:, s], :])
+            w = np.empty((b.shape[0], c.shape[2]), dtype=dtype)
+            for value in range(c.shape[1]):             # one matrix product for all rows with this index
+                rows = b[:, s] == value
+                w[rows] = v[rows] @ c[:, value]
+            v = w
         out[i0:i0 + 20000] = v[:, 0]
     return out
 
