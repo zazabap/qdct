@@ -75,9 +75,6 @@ class Gate:
         full = np.eye(2 ** len(rest)).reshape([2] * (2 * len(rest)))
         # axes: gate outs, rest outs, gate ins, rest ins  ->  span outs, span ins
         X = np.tensordot(T, full, axes=0)
-        order_out = list(self.wires) + rest
-        src_out = {w: idx for idx, w in enumerate(order_out)}
-        kk, rr = k, len(rest)
         cur = ([('o', w) for w in self.wires] + [('i', w) for w in self.wires]
                + [('o', w) for w in rest] + [('i', w) for w in rest])
         want = [('o', w) for w in range(a, b + 1)] + [('i', w) for w in range(a, b + 1)]
