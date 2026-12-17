@@ -63,7 +63,8 @@ Type III and the DST-II and DST-III are derived from the same MPO as the DCT-II.
 
 ## Modules
 
-The interface above is in `qdct.transforms`. The modules under it can be used directly:
+Only the interface above, the names that `import qdct` provides, is stable. The modules below are its
+implementation and the code behind the paper; they can change or move in any release.
 
 | Module | Content |
 |---|---|
