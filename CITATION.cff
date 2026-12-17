@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it as below.
+type: software
+title: "qdct: quantum discrete cosine and sine transforms as matrix product operators"
+authors:
+  - family-names: An
+    given-names: Shiwen
+version: 0.1.0
+license: MIT
+repository-code: https://github.com/zazabap/qdct

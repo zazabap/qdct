@@ -61,6 +61,8 @@ F = g + h                                                       # two lists join
 Y = W.apply(W.apply(F, start=0), start=20)                      # the two-dimensional DCT-II
 ```
 
+[examples/heat_2d.py](examples/heat_2d.py) solves the heat equation this way on $2^{14} \times 2^{14}$ points.
+
 ### Accuracy
 
 `tol` is a relative error in the Frobenius norm. For a transform this is an average over the inputs, not
@@ -77,7 +79,9 @@ implementation and the code behind the paper; they can change or move in any rel
 |---|---|
 | `qdct.network_mpo` | the six transforms as MPOs, contracted from their gate networks |
 | `qdct.qtt` | tensor-train toolkit: compression, products, functions as tensor trains, and an independent construction of the DCT-II and DCT-IV MPOs from the phase kernel |
-| `qdct.contract_orders` | the gates of the DCT-IV network and its gate-by-gate contraction orders |
+| `qdct.mpo` | operations on MPO cores: compression, dense conversion, absorbing gates |
+| `qdct.gates` | the elementary gates |
+| `qdct.contract_orders` | gate-by-gate contraction orders of the DCT-IV network |
 | `qdct.flag_cell` | one gate list for DCT-II and DCT-IV, selected by a flag bit |
 | `qdct.dst_circuit` | the DCT-IV and DST-IV cell gate by gate |
 | `qdct.core` | dense reference matrices of the DCT and DST, types I to IV |
