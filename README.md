@@ -21,24 +21,49 @@ The DCT-IV of a smooth function on $2^{12}$ points, with both function and trans
 
 ```python
 import numpy as np
-from qdct.network_mpo import network_base
-from qdct.qtt import apply_mpo, as_operator, bonds, compress, func_qtt, reverse
+import qdct
 
-n = 12
-f = func_qtt(lambda x: np.exp(-40 * (x - 0.3) ** 2), n)   # samples at (j + 1/2) / 2^n
+W = qdct.dct_mpo(12, type=4)                                    # the transform on 2^12 points
+f = qdct.from_function(lambda x: np.exp(-40 * (x - 0.3) ** 2), 12)
+y = W @ f                                                       # apply, then compress
+x = W.T @ y                                                     # the inverse is the transpose
 
-W, sites = network_base(n)                                # DCT-IV, contracted from the gate network
-W = as_operator(W, n)                                     # undo the unit-norm scaling
-y, _ = compress(apply_mpo(W, sites, reverse(f)), 1e-12)   # the MPO reads the input bits in reverse
-
-print(max(bonds(W)), max(bonds(y)))                       # 44 9
+print(W)                                                        # <DCT-IV on 2^12 points, max bond 40>
+print(qdct.to_vector(y)[:3])                                    # the first three coefficients
 ```
 
-`y` is the transform as a tensor train over the bits of the output index, most significant bit
-first. It agrees with `scipy.fft.dct(..., type=4, norm="ortho")` to about 3e-13
-(`tests/test_mpo.py`).
+## Interface
+
+| Name | Meaning |
+|---|---|
+| `dct_mpo(n, type=2, tol=1e-12)`, `dst_mpo(...)` | the orthonormal transform of type 2, 3 or 4 on $2^n$ points |
+| `W @ f`, `W.apply(f, tol=1e-12)` | the transform of a tensor train, compressed to `tol` |
+| `W.T` | the transpose, which is also the inverse |
+| `W.bonds`, `W.cores`, `W.to_dense()` | bond dimensions, cores `(left, out, in, right)`, the matrix (small $n$ only) |
+| `from_function(g, n, tol=1e-12)` | tensor train of a smooth `g` at the points $(j+\tfrac12)/2^n$; warns if `g` is not resolved |
+| `from_vector(x, tol=1e-12)`, `to_vector(f)` | conversion from and to an array of length $2^n$ |
+
+The transforms are those of `scipy.fft.dct` and `scipy.fft.dst` with `norm="ortho"`. A tensor train is a
+plain list of arrays `(left, 2, right)`, most significant bit first.
+
+### Accuracy
+
+`tol` is a relative error in the Frobenius norm. For a transform this is an average over the inputs, not
+a bound for each one. Type IV stays accurate on smooth inputs at every size tested. Type II loses
+accuracy in its constant row $k = 0$ as $n$ grows, and a smaller `tol` does not help. Order of
+magnitude of the error on a constant input of norm 1 (the digits depend on the BLAS library and the
+number of threads):
+
+| $n$ | 12 | 20 | 32 | 40 | 48 |
+|---|---|---|---|---|---|
+| DCT-II | 1e-14 | 1e-13 | 1e-12 | 1e-10 | 1e-9 |
+| DCT-IV | 1e-13 | 1e-13 | 1e-13 | 1e-13 | 1e-13 |
+
+Type III and the DST-II and DST-III are derived from the same MPO as the DCT-II.
 
 ## Modules
+
+The interface above is in `qdct.transforms`. The modules under it can be used directly:
 
 | Module | Content |
 |---|---|
@@ -49,7 +74,7 @@ first. It agrees with `scipy.fft.dct(..., type=4, norm="ortho")` to about 3e-13
 | `qdct.dst_circuit` | the DCT-IV and DST-IV cell gate by gate |
 | `qdct.core` | dense reference matrices of the DCT and DST, types I to IV |
 
-Two MPO formats are in use. The builders in `qdct.network_mpo` return cores `(left, out, in, right)`
+These modules use two MPO formats. The builders in `qdct.network_mpo` return cores `(left, out, in, right)`
 of the operator itself; `qdct.qtt` works with cores `(left, 2*out + in, right)` of the operator scaled
 to unit Frobenius norm, together with the list of its sites. `network_mpo.to_qtt` converts the first
 into the second.

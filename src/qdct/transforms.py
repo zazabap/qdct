@@ -1,0 +1,185 @@
+"""The public interface: the orthonormal DCT and DST of types II, III and IV on 2^n points as matrix
+product operators (MPOs), and tensor trains to apply them to.
+
+    W = dct_mpo(12, type=4)          # the transform
+    y = W @ from_function(g, 12)     # its action on a tensor train
+    x = W.T @ y                      # the transpose is the inverse
+
+A tensor train is a plain list of n arrays of shape (left, 2, right), one per bit of the index, most
+significant bit first, with outer bonds 1; this holds for the input and the output of a transform.
+
+Tolerances are relative errors in the Frobenius norm, for an MPO as for a tensor train (for the latter
+this is the 2-norm of the vector).  For an MPO this is an average over the inputs: on one input of
+norm 1 the error can reach sqrt(2^n) tol.  It stays near 1e-13 for type IV on smooth inputs, but type
+II loses accuracy in its constant row k = 0 as n grows, whatever the tolerance: for a constant input
+of norm 1 the error is of order 1e-12 at n = 32 and 1e-9 at n = 48.  Type III and the sine transforms
+of types II and III are derived from the same MPO.
+"""
+import operator
+import warnings
+from dataclasses import dataclass
+
+import numpy as np
+
+from qdct import network_mpo as nm
+from qdct import qtt
+from qdct.contract_orders import to_dense
+
+_BUILDERS = {
+    ("dct", 2): nm.dct2_recursion_mpo, ("dct", 3): nm.dct3_recursion_mpo, ("dct", 4): nm.cell_recursion_mpo,
+    ("dst", 2): nm.dst2_recursion_mpo, ("dst", 3): nm.dst3_recursion_mpo, ("dst", 4): nm.dst4_recursion_mpo,
+}
+_WORKING_TOL = 1e-14        # of the contraction of the gate network; the result is then rounded to tol
+_SAMPLED_BITS = 10          # up to this many bits from_function samples every point
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class TransformMPO:
+    """A transform on 2^n points as an MPO; made by dct_mpo and dst_mpo.
+
+    cores: n arrays (left, out, in, right).  Core s holds the output bit of weight 2^(n-1-s) and the
+    input bit of weight 2^s: the output runs from its most significant bit, the input from its least
+    significant one.  `apply` takes care of this."""
+    kind: str
+    type: int
+    n: int
+    cores: list
+
+    @property
+    def bonds(self):
+        """The n - 1 bond dimensions."""
+        return [c.shape[3] for c in self.cores[:-1]]
+
+    @property
+    def T(self):
+        """The transpose, which is the inverse: types II and III are exchanged, type IV is symmetric."""
+        return TransformMPO(self.kind, {2: 3, 3: 2, 4: 4}[self.type], self.n, nm.transpose_mirrored_mpo(self.cores))
+
+    def apply(self, f, tol=1e-12):
+        """The transform of the tensor train f, as a tensor train compressed to tol."""
+        _check_tol(tol)
+        _check_train(f)
+        if len(f) != self.n:
+            raise ValueError(f"the transform acts on {self.n} bits, the tensor train has {len(f)}")
+        out = []
+        for w, a in zip(self.cores, qtt.reverse(f)):
+            c = np.einsum("aoib,cid->acobd", w, a, optimize=True)
+            out.append(c.reshape(w.shape[0] * a.shape[0], 2, w.shape[3] * a.shape[2]))
+        return qtt.compress(out, tol)[0]
+
+    def __matmul__(self, f):
+        return self.apply(f)
+
+    def to_dense(self):
+        """The 2^n x 2^n matrix; for small n only."""
+        return to_dense(self.cores, "mirror")
+
+    def __repr__(self):
+        name = {2: "II", 3: "III", 4: "IV"}[self.type]
+        return f"<{self.kind.upper()}-{name} on 2^{self.n} points, max bond {max(self.bonds, default=1)}>"
+
+
+def dct_mpo(n, type=2, tol=1e-12):
+    """The orthonormal DCT of type 2, 3 or 4 on 2^n points, as in scipy.fft.dct(..., norm="ortho")."""
+    return _transform("dct", n, type, tol)
+
+
+def dst_mpo(n, type=2, tol=1e-12):
+    """The orthonormal DST of type 2, 3 or 4 on 2^n points, as in scipy.fft.dst(..., norm="ortho")."""
+    return _transform("dst", n, type, tol)
+
+
+def from_function(g, n, tol=1e-12):
+    """Tensor train of the 2^n values g((j + 1/2) / 2^n), j = 0 ... 2^n - 1.
+
+    g takes an array of points in [0, 1).  For n > 10 it is interpolated by polynomials of degree 23 on
+    32 intervals, so it has to be smooth at that scale.  This is checked on 4096 of the points, and a
+    warning gives the error found if it is too large; a feature that falls between them goes unseen."""
+    n = _check_n(n)
+    _check_tol(tol)
+
+    def values(x):
+        v = np.broadcast_to(np.asarray(g(x)), np.shape(x))
+        if not np.all(np.isfinite(v)):
+            raise ValueError("the function is not finite at every sampled point")
+        return v
+
+    if n <= _SAMPLED_BITS:
+        return from_vector(values((np.arange(2**n) + 0.5) / 2**n), tol)
+    f, _ = qtt.compress(qtt.func_qtt(values, n), tol)
+    # one random point in each of 2^m equal intervals
+    m = min(n, 12)
+    bits = np.random.default_rng(0).integers(0, 2, (2**m, n))
+    bits[:, :m] = np.arange(2**m)[:, None] >> np.arange(m - 1, -1, -1) & 1
+    exact = values(bits @ 0.5 ** np.arange(1, n + 1) + 0.5 ** (n + 1))
+    error = np.linalg.norm(qtt.eval_mps(f, bits) - exact)
+    if error > max(100 * tol, 1e-12) * np.linalg.norm(exact):
+        size = error / max(np.linalg.norm(exact), np.finfo(float).tiny)
+        warnings.warn(f"from_function: the function is not resolved, relative error about {size:.0e}", stacklevel=2)
+    return f
+
+
+def from_vector(x, tol=1e-12):
+    """Tensor train of a vector of length 2^n, compressed to tol."""
+    _check_tol(tol)
+    x = np.asarray(x)
+    n = x.size.bit_length() - 1
+    if x.ndim != 1 or n < 1 or x.size != 2**n:
+        raise ValueError(f"expected a vector whose length is a power of two and at least 2, got shape {x.shape}")
+    if not np.all(np.isfinite(x)):
+        raise ValueError("the vector has entries that are not finite")
+    drop = tol * np.linalg.norm(x) / np.sqrt(max(n - 1, 1))         # per bond, as in qtt.compress
+    cores, rest = [], x.reshape(1, -1)
+    for _ in range(n - 1):
+        left = rest.shape[0]
+        U, S, Vh = qtt.svd(rest.reshape(2 * left, -1))
+        tail = np.sqrt(np.cumsum(S[::-1] ** 2))[::-1]
+        keep = max(1, int(np.sum(tail > drop)))
+        cores.append(U[:, :keep].reshape(left, 2, keep))
+        rest = S[:keep, None] * Vh[:keep]
+    cores.append(rest.reshape(-1, 2, 1))
+    return cores
+
+
+def to_vector(f):
+    """The vector of length 2^n that the tensor train f stands for; for small n only."""
+    _check_train(f)
+    v = f[0]
+    for c in f[1:]:
+        v = np.tensordot(v, c, 1)
+    return v.reshape(-1)
+
+
+def _transform(kind, n, type, tol):
+    n = _check_n(n)
+    _check_tol(tol)
+    if (kind, type) not in _BUILDERS:
+        raise ValueError(f"type must be 2, 3 or 4, got {type!r}")
+    cores = _BUILDERS[kind, type](n, _WORKING_TOL)
+    cores, _ = qtt.compress([c.reshape(c.shape[0], 4, c.shape[3]) for c in cores], tol)
+    return TransformMPO(kind, type, n, [c.reshape(c.shape[0], 2, 2, c.shape[2]) for c in cores])
+
+
+def _check_n(n):
+    n = operator.index(n)
+    if n < 1:
+        raise ValueError(f"n must be at least 1, got {n}")
+    return n
+
+
+def _check_tol(tol):
+    if not 0 <= tol < 1:
+        raise ValueError(f"tol must be in [0, 1), got {tol}")
+
+
+def _check_train(f):
+    if not isinstance(f, (list, tuple)):
+        raise TypeError(f"expected a tensor train (a list of cores), got {type(f).__name__}; qdct.from_vector converts a vector")
+    shapes = [np.shape(c) for c in f]
+    left = 1
+    for s, shape in enumerate(shapes):
+        if len(shape) != 3 or shape[:2] != (left, 2):
+            raise ValueError(f"core {s} of the tensor train has shape {shape}, expected ({left}, 2, right)")
+        left = shape[2]
+    if not shapes or left != 1:
+        raise ValueError("a tensor train needs at least one core, and its last bond must be 1")

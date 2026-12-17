@@ -43,7 +43,7 @@ def test_network_against_phase_mpo(n):
 
 
 def test_apply_to_function():
-    """The example of the README."""
+    """The steps behind `dct_mpo(n, type=4) @ f`, with the functions of qdct.qtt."""
     n = 12
     N = 2**n
 

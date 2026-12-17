@@ -1,0 +1,149 @@
+"""The public interface: qdct.dct_mpo, dst_mpo, from_function, from_vector, to_vector."""
+import re
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pytest
+import scipy.fft as sfft
+
+import qdct
+from qdct import qtt
+
+SIX = [(kind, type) for kind in ("dct", "dst") for type in (2, 3, 4)]
+
+
+def make(kind, n, type, **kw):
+    return getattr(qdct, f"{kind}_mpo")(n, type=type, **kw)
+
+
+def scipy_transform(kind, x, type):
+    return getattr(sfft, kind)(x, type=type, norm="ortho")
+
+
+def gaussian(x):
+    return np.exp(-40 * (x - 0.3) ** 2)
+
+
+def entries(f, js):
+    """Entries of a tensor train at the integers js, without forming the vector."""
+    return qtt.eval_mps(f, np.asarray(js)[:, None] >> np.arange(len(f) - 1, -1, -1) & 1)
+
+
+# ------------------------------------------------------------------ the transforms
+@pytest.mark.parametrize("kind, type", SIX)
+@pytest.mark.parametrize("n", [1, 2, 3, 5, 10])
+def test_any_vector(kind, type, n):
+    x = np.random.default_rng(n).standard_normal(2**n)
+    W, f = make(kind, n, type), qdct.from_vector(x)
+    size = np.linalg.norm(x)
+    assert np.linalg.norm(qdct.to_vector(W @ f) - scipy_transform(kind, x, type)) < 1e-11 * size
+    assert np.linalg.norm(qdct.to_vector(W.T @ (W @ f)) - x) < 1e-11 * size
+
+
+@pytest.mark.parametrize("kind, type", SIX)
+def test_transpose(kind, type):
+    W = make(kind, 6, type)
+    np.testing.assert_allclose(W.T.to_dense(), W.to_dense().T, atol=1e-13)
+    assert W.T.type == {2: 3, 3: 2, 4: 4}[type]
+
+
+def test_complex_vector():
+    x = np.random.default_rng(0).standard_normal((2, 256))
+    z = x[0] + 1j * x[1]
+    expected = scipy_transform("dct", x[0], 2) + 1j * scipy_transform("dct", x[1], 2)
+    np.testing.assert_allclose(qdct.to_vector(qdct.dct_mpo(8) @ qdct.from_vector(z)), expected, atol=1e-10)
+
+
+@pytest.mark.parametrize("type", [2, 4])
+@pytest.mark.parametrize("tol", [1e-4, 1e-8, 1e-12])
+def test_tolerance(type, tol):
+    """tol is a relative Frobenius error, and a looser one gives a smaller bond."""
+    W = qdct.dct_mpo(9, type=type, tol=tol)
+    exact = scipy_transform("dct", np.eye(512), type).T
+    assert np.linalg.norm(W.to_dense() - exact) < 1.1 * tol * np.linalg.norm(exact)
+    assert max(W.bonds) <= {1e-4: 20, 1e-8: 30, 1e-12: 42}[tol]
+
+
+@pytest.mark.parametrize("n, limit", [(20, 1e-12), (32, 1e-12), (48, 1e-12)])
+def test_constant_input_type_iv(n, limit):
+    k = np.arange(2000)
+    exact = (-1.0) ** k / (np.sqrt(2) * 2.0**n * np.sin(np.pi * (2 * k + 1) / (4 * 2.0**n)))
+    y = qdct.dct_mpo(n, type=4) @ ([np.full((1, 2, 1), 0.5**0.5)] * n)
+    assert np.linalg.norm(entries(y, k) - exact) < limit
+
+
+@pytest.mark.parametrize("n, limit", [(20, 1e-12), (32, 2e-11), (48, 1e-8)])
+def test_constant_input_type_ii(n, limit):
+    """The transform is the first unit vector.  The limits are the documented loss, with a margin of 10."""
+    k = np.arange(2000)
+    y = qdct.dct_mpo(n, type=2) @ ([np.full((1, 2, 1), 0.5**0.5)] * n)
+    assert np.linalg.norm(entries(y, k) - (k == 0)) < limit
+
+
+def test_repr_and_defaults():
+    W = qdct.dct_mpo(4)
+    assert (W.kind, W.type, W.n, len(W.cores), len(W.bonds)) == ("dct", 2, 4, 4, 3)
+    assert repr(W).startswith("<DCT-II on 2^4 points, max bond ")
+    assert repr(qdct.dst_mpo(1, type=3)) == "<DST-III on 2^1 points, max bond 1>"
+
+
+# ------------------------------------------------------------------ tensor trains
+@pytest.mark.parametrize("n", [1, 4, 10, 11, 14])
+def test_from_function(n):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        f = qdct.from_function(gaussian, n)
+    np.testing.assert_allclose(qdct.to_vector(f), gaussian((np.arange(2**n) + 0.5) / 2**n), atol=1e-11)
+
+
+def test_from_function_constant():
+    np.testing.assert_allclose(qdct.to_vector(qdct.from_function(lambda x: 1, 12)), np.ones(4096), atol=1e-11)
+
+
+@pytest.mark.parametrize("g", [lambda x: np.exp(-1e6 * (x - 0.3) ** 2), lambda x: np.cos(2000 * x),
+                               lambda x: (x > 0.3) * 1.0], ids=["narrow", "oscillating", "step"])
+def test_from_function_warns_if_not_resolved(g):
+    with pytest.warns(UserWarning, match="not resolved"):
+        qdct.from_function(g, 20)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        qdct.from_function(g, 10)               # every point is sampled
+
+
+def test_from_vector_compresses():
+    x = np.sin(np.arange(1024) / 100)
+    f = qdct.from_vector(x)
+    assert max(qtt.bonds(f)) == 2
+    np.testing.assert_allclose(qdct.to_vector(f), x, atol=1e-12)
+    assert max(qtt.bonds(qdct.from_vector(np.zeros(1024)))) == 1
+
+
+# ------------------------------------------------------------------ wrong input
+@pytest.mark.parametrize("call, error, message", [
+    (lambda: qdct.dct_mpo(8, type=1), ValueError, "type must be 2, 3 or 4"),
+    (lambda: qdct.dst_mpo(0), ValueError, "n must be at least 1"),
+    (lambda: qdct.dct_mpo(2.5), TypeError, "integer"),
+    (lambda: qdct.dct_mpo(4, tol=-1), ValueError, "tol must be in"),
+    (lambda: qdct.dct_mpo(5) @ qdct.from_function(np.cos, 4), ValueError, "acts on 5 bits, the tensor train has 4"),
+    (lambda: qdct.dct_mpo(2) @ np.ones(4), TypeError, "from_vector converts"),
+    (lambda: qdct.dct_mpo(2) @ [np.ones((1, 2, 3)), np.ones((2, 2, 1))], ValueError, "core 1 of the tensor train"),
+    (lambda: qdct.from_vector(np.ones(100)), ValueError, "power of two"),
+    (lambda: qdct.from_vector(np.ones((4, 4))), ValueError, "power of two"),
+    (lambda: qdct.from_vector([1, np.nan]), ValueError, "not finite"),
+    (lambda: qdct.from_function(lambda x: np.where(x < 0.5, np.inf, x), 12), ValueError, "not finite"),
+    (lambda: qdct.to_vector([]), ValueError, "at least one core"),
+])
+def test_errors(call, error, message):
+    with pytest.raises(error, match=message):
+        call()
+
+
+def test_readme_example(capsys):
+    text = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    names = {}
+    exec(re.search(r"```python\n(.*?)```", text, re.S).group(1), names)
+    assert "<DCT-IV on 2^12 points, max bond 40>" in capsys.readouterr().out
+    points = (np.arange(4096) + 0.5) / 4096
+    np.testing.assert_allclose(qdct.to_vector(names["y"]), scipy_transform("dct", gaussian(points), 4), atol=1e-10)
+    np.testing.assert_allclose(qdct.to_vector(names["x"]), gaussian(points), atol=1e-10)
