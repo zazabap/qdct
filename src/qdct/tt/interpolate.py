@@ -1,11 +1,12 @@
 """Functions and vectors as tensor trains, most significant bit first.
 
-from_function, from_vector and to_vector are part of the public interface."""
+from_function, from_vector, to_vector and evaluate are part of the public interface."""
+import operator
 import warnings
 
 import numpy as np
 
-from qdct.tt.ops import check_n, check_tol, check_train, compress, eval_mps, product_mps, svd, tail_rank
+from qdct.tt.ops import check_n, check_tol, check_train, compress, eval_mps, int_bits, product_mps, svd, tail_rank
 
 _SAMPLED_BITS = 10          # up to this many bits from_function samples every point
 
@@ -70,6 +71,21 @@ def to_vector(f):
     for c in f[1:]:
         v = np.tensordot(v, c, 1)
     return v.reshape(-1)
+
+
+def evaluate(f, indices):
+    """The entries of the tensor train f at the given positions, without forming the vector.
+
+    indices is an integer from 0 to 2^len(f) - 1 or an array of them; the result has its shape.  In a train of
+    two variables, with n bits for the second, the entry (i, j) is at (i << n) + j.  From 64 bits on this needs
+    Python integers, as those of NumPy overflow without an error: i.astype(object) converts an array."""
+    check_train(f)
+    indices = np.asarray(indices, dtype=object)
+    flat = [operator.index(i) for i in indices.reshape(-1)]
+    for i in flat:
+        if not 0 <= i < 2 ** len(f):
+            raise IndexError(f"index {i} is outside a tensor train of 2^{len(f)} entries")
+    return eval_mps(f, int_bits(flat, len(f))).reshape(indices.shape)[()]
 
 
 # ------------------------------------------------------------------ interpolation

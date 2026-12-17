@@ -1,4 +1,4 @@
-"""The public interface: qdct.dct_mpo, dst_mpo, from_function, from_vector, to_vector."""
+"""The public interface: qdct.dct_mpo, dst_mpo, from_function, from_vector, to_vector, evaluate."""
 import re
 import warnings
 from pathlib import Path
@@ -24,11 +24,6 @@ def scipy_transform(kind, x, type):
 
 def gaussian(x):
     return np.exp(-40 * (x - 0.3) ** 2)
-
-
-def entries(f, js):
-    """Entries of a tensor train at the integers js, without forming the vector."""
-    return ops.eval_mps(f, np.asarray(js)[:, None] >> np.arange(len(f) - 1, -1, -1) & 1)
 
 
 # ------------------------------------------------------------------ the transforms
@@ -71,7 +66,7 @@ def test_constant_input_type_iv(n, limit):
     k = np.arange(2000)
     exact = (-1.0) ** k / (np.sqrt(2) * 2.0**n * np.sin(np.pi * (2 * k + 1) / (4 * 2.0**n)))
     y = qdct.dct_mpo(n, type=4) @ ([np.full((1, 2, 1), 0.5**0.5)] * n)
-    assert np.linalg.norm(entries(y, k) - exact) < limit
+    assert np.linalg.norm(qdct.evaluate(y, k) - exact) < limit
 
 
 @pytest.mark.parametrize("n", [1, 2, 20, 48])
@@ -202,6 +197,32 @@ def test_from_function_does_not_warn_if_resolved(g, tol):
         qdct.from_function(g, 50, tol)
 
 
+@pytest.mark.parametrize("first, second", [(0, 0), (0, 1j), (1j, 0)], ids=["real", "complex later", "complex first"])
+def test_evaluate(first, second):
+    """Against the whole vector, also if only some of the cores are complex."""
+    rng = np.random.default_rng(0)
+    f = [rng.standard_normal(shape) for shape in ((1, 2, 3), (3, 2, 4), (4, 2, 3), (3, 2, 1))]
+    f[0], f[2] = f[0] * (1 + first), f[2] * (1 + second)
+    x = qdct.to_vector(f)
+    np.testing.assert_allclose(qdct.evaluate(f, range(16)), x, atol=1e-13)
+    np.testing.assert_allclose(qdct.evaluate(f, np.arange(16).reshape(2, 8)), x.reshape(2, 8), atol=1e-13)
+    assert np.ndim(qdct.evaluate(f, 5)) == 0 and abs(qdct.evaluate(f, np.int64(5)) - x[5]) < 1e-13
+    assert qdct.evaluate(f, []).shape == (0,)
+
+
+def test_evaluate_beyond_64_bits():
+    f = [np.array([1.0, 2.0]).reshape(1, 2, 1)] * 80                # the entry at i is 2^(number of ones in i)
+    assert qdct.evaluate(f, (1 << 79) + 5) == 8
+    np.testing.assert_array_equal(qdct.evaluate(f, [0, 1 << 70, 2**80 - 1]), [1, 2, 2.0**80])
+
+
+def test_evaluate_two_variables():
+    f, g = qdct.from_function(gaussian, 40), qdct.from_function(np.cos, 40)
+    i, j = 123_456_789_012, 987_654_321_098
+    exact = gaussian((i + 0.5) / 2**40) * np.cos((j + 0.5) / 2**40)
+    assert abs(qdct.evaluate(f + g, (i << 40) + j) - exact) < 1e-12
+
+
 def test_from_vector_compresses():
     x = np.sin(np.arange(1024) / 100)
     f = qdct.from_vector(x)
@@ -226,6 +247,10 @@ def test_from_vector_compresses():
     (lambda: qdct.from_vector([1, np.nan]), ValueError, "not finite"),
     (lambda: qdct.from_function(lambda x: np.where(x < 0.5, np.inf, x), 12), ValueError, "not finite"),
     (lambda: qdct.to_vector([]), ValueError, "at least one core"),
+    (lambda: qdct.evaluate(qdct.from_function(np.cos, 4), 16), IndexError, r"index 16 is outside .* 2\^4 entries"),
+    (lambda: qdct.evaluate(qdct.from_function(np.cos, 4), [3, -1]), IndexError, "index -1 is outside"),
+    (lambda: qdct.evaluate(qdct.from_function(np.cos, 4), 1.5), TypeError, "integer"),
+    (lambda: qdct.evaluate(np.ones(16), 3), TypeError, "from_vector converts"),
 ])
 def test_errors(call, error, message):
     with pytest.raises(error, match=message):

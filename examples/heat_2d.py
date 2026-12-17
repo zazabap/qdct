@@ -30,14 +30,6 @@ def plus(f, g):
     return out + [np.concatenate([f[-1], g[-1]], axis=0)]
 
 
-def entry(f, index):
-    """One entry of a tensor train; the bits of the index run from the most significant one."""
-    v = np.ones(1)
-    for s, c in enumerate(f):
-        v = v @ c[:, index >> (len(f) - 1 - s) & 1, :]
-    return v[0]
-
-
 def exact(x, y, t):
     """The spots spread as Gaussians; their mirror images keep the heat inside."""
     spread = 1 + 4 * WIDTH * t
@@ -61,8 +53,8 @@ def main(n=14, t=0.002):
     coefficients = times(coefficients, decay + decay)                  # the list decay + decay is a product
     u = W.T.apply(W.T.apply(coefficients, start=0), start=n)
 
-    points = np.random.default_rng(0).integers(0, 2**n, (200, 2)).tolist()
-    error = max(abs(entry(u, (i << n) + j) - exact((i + 0.5) / 2**n, (j + 0.5) / 2**n, t)) for i, j in points)
+    i, j = np.random.default_rng(0).integers(0, 2**n, (200, 2)).T
+    error = np.abs(qdct.evaluate(u, (i << n) + j) - exact((i + 0.5) / 2**n, (j + 0.5) / 2**n, t)).max()
     print(f"{4**n} points, {sum(c.size for c in u)} numbers in the result, largest error at 200 points {error:.1e}")
     return error
 

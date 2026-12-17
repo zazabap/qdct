@@ -56,6 +56,7 @@ print(qdct.to_vector(y)[:3])                                    # the first thre
 | `W.T` | the transpose, which is also the inverse |
 | `W.bonds`, `W.cores`, `W.to_dense()` | bond dimensions, cores `(left, out, in, right)`, the matrix (small *n* only) |
 | `from_function(g, n, tol=1e-12)` | tensor train of a smooth `g` at the points (*j* + 1/2)/2<sup>n</sup>; warns if `g` is not resolved |
+| `evaluate(f, indices)` | the entries of `f` at an integer or an array of integers, at any *n* |
 | `from_vector(x, tol=1e-12)`, `to_vector(f)` | conversion from and to an array of length 2<sup>n</sup> |
 
 The transforms are those of `scipy.fft.dct` and `scipy.fft.dst` with `norm="ortho"`. A tensor train is a

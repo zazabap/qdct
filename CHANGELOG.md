@@ -9,3 +9,4 @@ The first version.
 - Their action on tensor trains, `W @ f`, and on part of a longer one, `W.apply(f, start=s)`; `W.T` is
   the inverse.
 - Tensor trains from functions and vectors: `from_function`, `from_vector`, `to_vector`.
+- Single entries of a tensor train at any size: `evaluate`.
