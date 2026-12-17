@@ -187,6 +187,21 @@ def test_from_function_warns_if_not_resolved(g):
         qdct.from_function(g, 10)               # every point is sampled
 
 
+@pytest.mark.parametrize("n", [20, 40, 60])
+def test_from_function_sees_a_peak_near_zero(n):
+    """A heat kernel in the frequency k: at large n it is zero at every point of the interpolation."""
+    with pytest.warns(UserWarning, match="not resolved"):
+        qdct.from_function(lambda x: np.exp(-0.002 * (np.pi * (x * 2.0**n - 0.5)) ** 2), n)
+
+
+@pytest.mark.parametrize("tol", [1e-2, 1e-6, 1e-12])
+@pytest.mark.parametrize("g", [gaussian, np.exp, lambda x: x, lambda x: 1 - x**8, lambda x: np.cos(20 * x)])
+def test_from_function_does_not_warn_if_resolved(g, tol):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        qdct.from_function(g, 50, tol)
+
+
 def test_from_vector_compresses():
     x = np.sin(np.arange(1024) / 100)
     f = qdct.from_vector(x)

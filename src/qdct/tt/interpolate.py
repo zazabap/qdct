@@ -14,8 +14,9 @@ def from_function(g, n, tol=1e-12):
     """Tensor train of the 2^n values g((j + 1/2) / 2^n), j = 0 ... 2^n - 1.
 
     g takes an array of points in [0, 1).  For n > 10 it is interpolated by polynomials of degree 23 on
-    32 intervals, so it has to be smooth at that scale.  This is checked on 4096 of the points, and a
-    warning gives the error found if it is too large; a feature that falls between them goes unseen."""
+    32 intervals, so it has to be smooth at that scale.  This is checked at 4096 of the points and at
+    j = 0, 1, 2, 4, 8, ..., where a peak near 0 shows, and a warning gives the error found if it is too large.
+    A feature that falls between these points goes unseen."""
     n = check_n(n)
     check_tol(tol)
 
@@ -28,10 +29,11 @@ def from_function(g, n, tol=1e-12):
     if n <= _SAMPLED_BITS:
         return from_vector(values((np.arange(2**n) + 0.5) / 2**n), tol)
     f, _ = compress(func_qtt(values, n), tol)
-    # one random point in each of 2^m equal intervals
+    # one random point in each of 2^m equal intervals, then j = 0 and the powers of two
     m = min(n, 12)
     bits = np.random.default_rng(0).integers(0, 2, (2**m, n))
     bits[:, :m] = np.arange(2**m)[:, None] >> np.arange(m - 1, -1, -1) & 1
+    bits = np.vstack([bits, np.zeros((1, n), dtype=int), np.eye(n, dtype=int)])
     exact = values(bits @ 0.5 ** np.arange(1, n + 1) + 0.5 ** (n + 1))
     error = np.linalg.norm(eval_mps(f, bits) - exact)
     if error > max(100 * tol, 1e-12) * np.linalg.norm(exact):
