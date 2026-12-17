@@ -77,19 +77,27 @@ implementation and the code behind the paper; they can change or move in any rel
 
 | Module | Content |
 |---|---|
-| `qdct.network_mpo` | the six transforms as MPOs, contracted from their gate networks |
-| `qdct.qtt` | tensor-train toolkit: compression, products, functions as tensor trains, and an independent construction of the DCT-II and DCT-IV MPOs from the phase kernel |
-| `qdct.mpo` | operations on MPO cores: compression, dense conversion, absorbing gates |
-| `qdct.gates` | the elementary gates |
-| `qdct.contract_orders` | gate-by-gate contraction orders of the DCT-IV network |
-| `qdct.flag_cell` | one gate list for DCT-II and DCT-IV, selected by a flag bit |
-| `qdct.dst_circuit` | the DCT-IV and DST-IV cell gate by gate |
-| `qdct.core` | dense reference matrices of the DCT and DST, types I to IV |
+| `qdct.transforms` | the public front: `TransformMPO`, `dct_mpo`, `dst_mpo` |
+| `qdct.builders.network` | the six transforms as MPOs, contracted from their gate networks |
+| `qdct.builders.phase` | an independent construction of the DCT-II and DCT-IV MPOs from the phase kernel |
+| `qdct.tt.ops` | tensor trains: compression, sums, products |
+| `qdct.tt.interpolate` | functions and vectors as tensor trains |
+| `qdct.tt.mpo` | MPOs with four-index cores: compression, dense conversion, action on tensor trains |
+| `qdct.tt.sites` | MPOs with three-index cores and a list of sites, and the conversion between the two formats |
+| `qdct.circuits.reference` | dense reference matrices of the DCT and DST, types I to IV, and of the DFT |
+| `qdct.circuits.gates` | the elementary gates |
+| `qdct.circuits.contract_orders` | gate-by-gate contraction orders of the DCT-IV network |
+| `qdct.circuits.flag_cell` | one gate list for DCT-II and DCT-IV, selected by a flag bit |
+| `qdct.circuits.dst_circuit` | the DCT-IV and DST-IV cell gate by gate |
 
-These modules use two MPO formats. The builders in `qdct.network_mpo` return cores `(left, out, in, right)`
-of the operator itself; `qdct.qtt` works with cores `(left, 2*out + in, right)` of the operator scaled
-to unit Frobenius norm, together with the list of its sites. `network_mpo.to_qtt` converts the first
-into the second.
+`tt` depends on nothing else in the package, `circuits` on `tt`, `builders` on both, and `transforms` on
+`builders` and `tt`. `qdct.core`, `qdct.dst_circuit` and `qdct.flag_cell` are former names, kept for the scripts
+of the paper.
+
+There are two MPO formats. `qdct.tt.mpo` and the network builder use cores `(left, out, in, right)` of the
+operator itself. `qdct.tt.sites` and the phase builder use cores `(left, 2*out + in, right)` of the
+operator scaled to unit Frobenius norm, with a list of sites; the shifted pairing of the paper, on $n + 1$
+sites, exists only in this one. `to_sites` and `from_sites` in `qdct.tt.sites` convert between the two.
 
 ## Tests
 
