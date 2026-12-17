@@ -74,12 +74,33 @@ def test_constant_input_type_iv(n, limit):
     assert np.linalg.norm(entries(y, k) - exact) < limit
 
 
-@pytest.mark.parametrize("n, limit", [(20, 1e-12), (32, 2e-11), (48, 1e-8)])
-def test_constant_input_type_ii(n, limit):
-    """The transform is the first unit vector.  The limits are the documented loss, with a margin of 10."""
-    k = np.arange(2000)
-    y = qdct.dct_mpo(n, type=2) @ ([np.full((1, 2, 1), 0.5**0.5)] * n)
-    assert np.linalg.norm(entries(y, k) - (k == 0)) < limit
+@pytest.mark.parametrize("n", [1, 2, 20, 48])
+def test_constant_row(n):
+    """The row of types II and III with the extra factor 1/sqrt2 has norm 1 in an operator of norm 2^(n/2).
+    It has to be accurate by itself: the constant vector and the first unit vector map to each other, and
+    for the sine transforms the alternating and the last one."""
+    def product(a, b):
+        return [np.array([a, b]).reshape(1, 2, 1) / np.hypot(a, b)] * n
+
+    constant, first, last = product(1, 1), product(1, 0), product(0, 1)
+    alternating = product(1, 1)[1:] + [np.array([1.0, -1.0]).reshape(1, 2, 1) / np.sqrt(2)]
+    for kind, x, y in (("dct", constant, first), ("dst", alternating, last)):
+        W = make(kind, n, 2)
+        assert qtt.rel_diff(W @ x, y) < 5e-12
+        assert qtt.rel_diff(W.T @ y, x) < 5e-12
+
+
+@pytest.mark.parametrize("kind, type", SIX)
+def test_inverse_at_large_n(kind, type):
+    W, f = make(kind, 32, type), qdct.from_function(gaussian, 32)
+    assert qtt.rel_diff(W.T @ (W @ f), f) < 1e-11
+
+
+@pytest.mark.parametrize("n", [2, 5, 16])
+def test_bonds_of_type_ii(n):
+    """One more than the kernel where that fits, and never more than the sites on either side allow."""
+    bonds = qdct.dct_mpo(n).bonds
+    assert all(b <= min(4 ** (s + 1), 4 ** (n - 1 - s), 41) for s, b in enumerate(bonds))
 
 
 @pytest.mark.parametrize("kind, type", SIX)

@@ -49,17 +49,9 @@ plain list of arrays `(left, 2, right)`, most significant bit first.
 ### Accuracy
 
 `tol` is a relative error in the Frobenius norm. For a transform this is an average over the inputs, not
-a bound for each one. Type IV stays accurate on smooth inputs at every size tested. Type II loses
-accuracy in its constant row $k = 0$ as $n$ grows, and a smaller `tol` does not help. Order of
-magnitude of the error on a constant input of norm 1 (the digits depend on the BLAS library and the
-number of threads):
-
-| $n$ | 12 | 20 | 32 | 40 | 48 |
-|---|---|---|---|---|---|
-| DCT-II | 1e-14 | 1e-13 | 1e-12 | 1e-10 | 1e-9 |
-| DCT-IV | 1e-13 | 1e-13 | 1e-13 | 1e-13 | 1e-13 |
-
-Type III and the DST-II and DST-III are derived from the same MPO as the DCT-II.
+a bound for each one: for a single input of norm 1 the error can in principle reach $\sqrt{2^n}$ `tol`.
+For constant and other smooth inputs it stays of the order of $10^{-12}$ at the default tolerance, for all
+six transforms and up to the largest size tested, $n = 60$.
 
 ## Modules
 

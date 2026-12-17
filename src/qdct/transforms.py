@@ -10,10 +10,8 @@ significant bit first, with outer bonds 1; this holds for the input and the outp
 
 Tolerances are relative errors in the Frobenius norm, for an MPO as for a tensor train (for the latter
 this is the 2-norm of the vector).  For an MPO this is an average over the inputs: on one input of
-norm 1 the error can reach sqrt(2^n) tol.  It stays near 1e-13 for type IV on smooth inputs, but type
-II loses accuracy in its constant row k = 0 as n grows, whatever the tolerance: for a constant input
-of norm 1 the error is of order 1e-12 at n = 32 and 1e-9 at n = 48.  Type III and the sine transforms
-of types II and III are derived from the same MPO.
+norm 1 the error can in principle reach sqrt(2^n) tol.  For constant and other smooth inputs the
+error is of the order of 1e-12 at the default tolerance for all six transforms, up to n = 60.
 """
 import operator
 import warnings
@@ -26,10 +24,6 @@ from qdct import network_mpo as nm
 from qdct import qtt
 from qdct.mpo import to_dense
 
-_BUILDERS = {
-    ("dct", 2): nm.dct2_recursion_mpo, ("dct", 3): nm.dct3_recursion_mpo, ("dct", 4): nm.cell_recursion_mpo,
-    ("dst", 2): nm.dst2_recursion_mpo, ("dst", 3): nm.dst3_recursion_mpo, ("dst", 4): nm.dst4_recursion_mpo,
-}
 _WORKING_TOL = 1e-14        # of the contraction of the gate network; the result is then rounded to tol
 # NumPy and SciPy can each bring a BLAS with its own threads.  Building a transform alternates between the
 # two on small matrices, which on default settings took up to 40 times longer than on one thread.
@@ -137,8 +131,7 @@ def from_vector(x, tol=1e-12):
     for _ in range(n - 1):
         left = rest.shape[0]
         U, S, Vh = qtt.svd(rest.reshape(2 * left, -1))
-        tail = np.sqrt(np.cumsum(S[::-1] ** 2))[::-1]
-        keep = max(1, int(np.sum(tail > drop)))
+        keep = _rank(S, drop)
         cores.append(U[:, :keep].reshape(left, 2, keep))
         rest = S[:keep, None] * Vh[:keep]
     cores.append(rest.reshape(-1, 2, 1))
@@ -157,12 +150,44 @@ def to_vector(f):
 def _transform(kind, n, type, tol):
     n = _check_n(n)
     _check_tol(tol)
-    if (kind, type) not in _BUILDERS:
+    if type not in (2, 3, 4):
         raise ValueError(f"type must be 2, 3 or 4, got {type!r}")
     with _BLAS.limit(limits=1, user_api="blas"):
-        cores = _BUILDERS[kind, type](n, _WORKING_TOL)
-        cores, _ = qtt.compress([c.reshape(c.shape[0], 4, c.shape[3]) for c in cores], tol)
-    return TransformMPO(kind, type, n, [c.reshape(c.shape[0], 2, 2, c.shape[2]) for c in cores])
+        cores = _round(nm.cell_recursion_mpo(n, _WORKING_TOL), tol) if type == 4 else _dct2(n, tol)
+    if type == 3:
+        cores = nm.transpose_mirrored_mpo(cores)
+    if kind == "dst":                                       # reverse one index, alternate the signs of the other
+        signs = dict(out_all_X=True, in_last_Z=True) if type == 2 else dict(out_last_Z=True, in_all_X=True)
+        cores = nm.dress_mirrored_mpo(cores, **signs)
+    return TransformMPO(kind, type, n, cores)
+
+
+def _round(cores, tol):
+    cores, _ = qtt.compress([c.reshape(c.shape[0], 4, c.shape[3]) for c in cores], tol)
+    return [c.reshape(c.shape[0], 2, 2, c.shape[2]) for c in cores]
+
+
+def _dct2(n, tol):
+    """DCT-II: its kernel rounded to tol, plus the exact term of rank one that scales row k = 0.  The sum is
+    not rounded, which would lose the accuracy of that row again; see network_mpo.dct2_kernel_mpo."""
+    kernel = [c.reshape(c.shape[0], 4, c.shape[3]) for c in _round(nm.dct2_kernel_mpo(n, _WORKING_TOL), tol)]
+    row = [np.array([1.0, 1.0, 0.0, 0.0]).reshape(1, 4, 1) / np.sqrt(2)] * n          # |0><+| on every site
+    cores = qtt.add(kernel, row, 1.0, 1.0 - np.sqrt(2))
+    # near the ends the sum has more columns than rows: a QR removes the excess without truncating
+    for _ in range(2):
+        for s in range(n - 1):
+            a, d, b = cores[s].shape
+            if a * d >= b:
+                break
+            Q, R = np.linalg.qr(cores[s].reshape(a * d, b))
+            cores[s], cores[s + 1] = Q.reshape(a, d, -1), np.tensordot(R, cores[s + 1], 1)
+        cores = qtt.reverse(cores)
+    return [c.reshape(c.shape[0], 2, 2, c.shape[2]) for c in cores]
+
+
+def _rank(S, drop):
+    """The number of singular values to keep so that the norm of the others is at most `drop`."""
+    return max(1, int(np.sum(np.sqrt(np.cumsum(S[::-1] ** 2))[::-1] > drop)))
 
 
 def _check_n(n):

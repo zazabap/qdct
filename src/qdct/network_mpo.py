@@ -375,17 +375,18 @@ def network_base(n, tol=1e-14, cap=None, log=None, mode='pap'):
 
 
 # ------------------------------------------------------------------ types II, III and sines (no ancillas)
-def dct2_recursion_mpo(n, tol=1e-12, cap=None, log=None):
+def dct2_recursion_mpo(n, tol=1e-12, cap=None, log=None, innermost=H2):
     """Ancilla-free O(chi^3 n^2) mirrored MPO of C^II_{2^n} from Eq. (4.2):
         C^II_M = sigma_l (C^II_{M/2} (+) C^IV_{M/2}) H_{q0} P_l ,   C^II_2 = H .
     The direct sum is a block-diagonal MPO on sites 0..m-2, sigma_l and H_{q0} append a single
     site holding (|0><+|, |1><-|), and one L->R zip-up with the bond-2 isometric fan_mpo(m)
     completes level m.  The direct sum is not truncated before the zip-up: its bond is the sum
     of the bonds of the two children (info['peak_sum'], about twice the final bond); the bonds
-    kept by the zip-up (info['peak']) do not exceed the final one in the runs logged."""
+    kept by the zip-up (info['peak']) do not exceed the final one in the runs logged.
+    `innermost` replaces the block C^II_2; see dct2_kernel_mpo."""
     info = dict(n=n, tol=tol, cap=cap, peak=1, peak_raw=1, peak_c4=1, peak_sum=1, levels=[])
     M4 = [dct4(2).reshape(1, 2, 2, 1)]
-    M2 = [H2.reshape(1, 2, 2, 1)]
+    M2 = [innermost.reshape(1, 2, 2, 1)]
     for l in range(n - 2, -1, -1):
         m = n - l
         # Direct sum M2 (+) M4 on sites 0..m-2, joined at appended site m-1 by (|0><0|H, |1><1|H)
@@ -423,6 +424,16 @@ def dct2_recursion_mpo(n, tol=1e-12, cap=None, log=None):
     if log is not None:
         log.update(info)
     return M2
+
+
+def dct2_kernel_mpo(n, tol=1e-12):
+    """Mirrored MPO of sqrt(2/N) cos(pi k (j + 1/2) / N) for all k, N = 2^n: C^II without the factor
+    1/sqrt2 in row k = 0.  The recursion is that of C^II, only its innermost block differs.
+
+    That row is why C^II loses accuracy at large n.  The factor is a term of rank one and norm
+    (sqrt2 - 1) in an operator of norm sqrt(N), so a truncation or rounding error relative to the
+    operator is sqrt(N) times larger relative to the term.  The kernel has no such row."""
+    return dct2_recursion_mpo(n, tol, innermost=np.array([[1.0, 1.0], [np.sqrt(0.5), -np.sqrt(0.5)]]))
 
 
 def transpose_mirrored_mpo(M):
