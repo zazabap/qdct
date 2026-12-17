@@ -126,6 +126,14 @@ def test_boundary_conditions(kind, type, left, right, shift):
     np.testing.assert_allclose(W @ A @ W.T, np.diag(eigenvalues), atol=1e-12)
 
 
+def test_cores_in_other_code():
+    """The order of the bits in W.cores, as the README gives it."""
+    W, f = qdct.dct_mpo(20), qdct.from_function(gaussian, 20)
+    reversed_f = [c.transpose(2, 1, 0) for c in reversed(f)]
+    y = [np.einsum("aoib,cid->acobd", w, c).reshape(w.shape[0] * c.shape[0], 2, -1) for w, c in zip(W.cores, reversed_f)]
+    assert ops.rel_diff(y, W @ f) < 1e-11
+
+
 # ------------------------------------------------------------------ part of a longer chain
 @pytest.mark.parametrize("kind, type", SIX)
 @pytest.mark.parametrize("before, n, after", [(0, 3, 4), (2, 4, 3), (4, 3, 0), (3, 1, 3), (1, 1, 0)])
@@ -272,7 +280,7 @@ def test_errors(call, error, message):
 def test_readme_example(capsys):
     text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     names = {}
-    first, second, third = re.findall(r"```python\n(.*?)```", text, re.S)
+    first, second = re.findall(r"```python\n(.*?)```", text, re.S)
     exec(first, names)
     assert "<DCT-IV on 2^12 points, max bond 40>" in capsys.readouterr().out
     points = (np.arange(4096) + 0.5) / 4096
@@ -281,5 +289,5 @@ def test_readme_example(capsys):
     exec(second, names)
     W, Y = names["W"], names["Y"]
     assert ops.rel_diff(Y, (W @ names["g"]) + (W @ names["h"])) < 1e-11
-    exec(third, names)
-    assert ops.rel_diff(names["y"], names["W"] @ names["f"]) < 1e-11
+    exact = qdct.evaluate(W @ names["g"], 3) * qdct.evaluate(W @ names["h"], 5)
+    assert abs(names["Y_ij"] - exact) < 1e-11 * ops.norm(Y)
