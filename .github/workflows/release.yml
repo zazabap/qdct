@@ -6,9 +6,9 @@
 # No password or token is stored here.
 #
 # For each release:
-#   1. set the version in pyproject.toml and CITATION.cff, and the date in CHANGELOG.md
-#   2. for the first one: remove the classifier "Private :: Do Not Upload" and "not on PyPI yet" in README.md
-#   3. push, then publish a GitHub release with the tag v<version>
+#   1. set the version in pyproject.toml, CITATION.cff and CHANGELOG.md
+#   2. push, then publish a GitHub release with the tag v<version>
+# While a version is being worked on, "(not released)" after it in CHANGELOG.md blocks its release.
 name: Release
 
 on:
@@ -38,10 +38,6 @@ jobs:
           tag, version, problems = os.environ["TAG"], project["version"], []
           if tag and tag != f"v{version}":
               problems.append(f"the tag is {tag}, but the version in pyproject.toml is {version}")
-          if any("Do Not Upload" in line for line in project["classifiers"]):
-              problems.append('pyproject.toml still has the classifier "Private :: Do Not Upload"')
-          if "not on PyPI yet" in pathlib.Path("README.md").read_text():
-              problems.append('README.md still says "not on PyPI yet"')
           if "(not released)" in pathlib.Path("CHANGELOG.md").read_text():
               problems.append('CHANGELOG.md still says "(not released)"')
           for problem in problems:

@@ -13,19 +13,25 @@ license-files = ["LICENSE"]
 authors = [{ name = "Shiwen An" }]
 keywords = ["quantum", "dct", "dst", "tensor-network", "matrix-product-operator", "quantized-tensor-train"]
 classifiers = [
-    # PyPI rejects uploads that carry this classifier. Remove it on release day.
-    "Private :: Do Not Upload",
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Mathematics",
     "Topic :: Scientific/Engineering :: Physics",
+    "Topic :: Scientific/Engineering :: Quantum Computing",
 ]
 # SciPy 1.11 returns a non-orthogonal DST-II and DST-III under norm="ortho".
 dependencies = ["numpy>=1.26", "scipy>=1.12", "threadpoolctl>=3.5"]
 
 [project.urls]
 Repository = "https://github.com/zazabap/qdct"
+Changelog = "https://github.com/zazabap/qdct/blob/main/CHANGELOG.md"
+Issues = "https://github.com/zazabap/qdct/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "ruff>=0.6"]
