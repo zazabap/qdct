@@ -15,7 +15,7 @@ OLD_NAMES = {"core": "circuits.reference", "dst_circuit": "circuits.dst_circuit"
 
 def parts_imported(path):
     """The subpackages and modules of qdct that a file imports, also inside functions."""
-    for node in ast.walk(ast.parse(path.read_text())):
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
         if isinstance(node, ast.ImportFrom):
             assert node.level == 0, f"relative import in {path}"
             names = [f"{node.module}.{alias.name}" for alias in node.names]

@@ -108,6 +108,8 @@ def test_building_uses_one_blas_thread_and_restores_the_setting(kind, type, monk
     def threads():
         return [lib["num_threads"] for lib in threadpool_info() if lib["user_api"] == "blas"]
 
+    if not threads():
+        pytest.skip("threadpoolctl cannot limit the BLAS of this system")
     seen, compress = [], ops.compress
     monkeypatch.setattr(ops, "compress", lambda *a: seen.extend(threads()) or compress(*a))
     with threadpool_limits(2, user_api="blas"):
@@ -216,7 +218,7 @@ def test_errors(call, error, message):
 
 
 def test_readme_example(capsys):
-    text = (Path(__file__).resolve().parents[1] / "README.md").read_text()
+    text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     names = {}
     first, second = re.findall(r"```python\n(.*?)```", text, re.S)
     exec(first, names)
