@@ -8,6 +8,9 @@ product operators (MPOs), and tensor trains to apply them to.
 A tensor train is a plain list of n arrays of shape (left, 2, right), one per bit of the index, most
 significant bit first, with outer bonds 1; this holds for the input and the output of a transform.
 
+A train of several variables is the same list with the bits of one variable after the other, and a
+transform can act on one of them: W.apply(f, start=12) takes the bits from position 12 on.
+
 Tolerances are relative errors in the Frobenius norm, for an MPO as for a tensor train (for the latter
 this is the 2-norm of the vector).  For an MPO this is an average over the inputs: on one input of
 norm 1 the error can in principle reach sqrt(2^n) tol.  For constant and other smooth inputs the
@@ -53,17 +56,57 @@ class TransformMPO:
         """The transpose, which is the inverse: types II and III are exchanged, type IV is symmetric."""
         return TransformMPO(self.kind, {2: 3, 3: 2, 4: 4}[self.type], self.n, nm.transpose_mirrored_mpo(self.cores))
 
-    def apply(self, f, tol=1e-12):
-        """The transform of the tensor train f, as a tensor train compressed to tol."""
+    def apply(self, f, tol=1e-12, start=None):
+        """The transform of the tensor train f, as a tensor train compressed to tol.
+
+        With `start`, f may be longer than the transform, which then acts on the bits start, ...,
+        start + n - 1 and leaves the others alone: one variable of a function of several."""
         _check_tol(tol)
         _check_train(f)
-        if len(f) != self.n:
-            raise ValueError(f"the transform acts on {self.n} bits, the tensor train has {len(f)}")
+        if start is None:
+            if len(f) != self.n:
+                raise ValueError(f"the transform acts on {self.n} bits, the tensor train has {len(f)}; "
+                                 "use start to transform part of a longer train")
+            return qtt.compress(self._contract(f), tol)[0]
+        start = operator.index(start)
+        if not 0 <= start <= len(f) - self.n:
+            raise ValueError(f"bits {start} to {start + self.n - 1} are not all in a tensor train of {len(f)} bits")
+        if len(f) == self.n:
+            return qtt.compress(self._contract(f), tol)[0]
+        return self._apply_inside(f, tol, start)
+
+    def _contract(self, f):
+        """The product without truncation.  The cores of f are taken in reverse, as the input runs from
+        its least significant bit: a bond left of f ends up on the right, and the other way round."""
         out = []
         for w, a in zip(self.cores, qtt.reverse(f)):
             c = np.einsum("aoib,cid->acobd", w, a, optimize=True)
             out.append(c.reshape(w.shape[0] * a.shape[0], 2, w.shape[3] * a.shape[2]))
-        return qtt.compress(out, tol)[0]
+        return out
+
+    def _apply_inside(self, f, tol, start):
+        """The transform of the bits start, ..., start + n - 1.  It exchanges the two bonds that join them
+        to the rest, so these become sites of the chain and are moved past the bits, back to their sides.
+        The rest is kept orthogonal, so an error made on the block is the error of the whole; each of the
+        four truncating sweeps gets a quarter of tol."""
+        tol = tol / 4
+        left = qtt.canon_left(f[:start + 1])
+        block = [left.pop(), *f[start + 1:start + self.n]]
+        right = qtt.canon_left(qtt.reverse([block.pop(), *f[start + self.n:]]))
+        block.append(qtt.reverse([right.pop()])[0])
+        right = qtt.reverse(right)
+        dl, dr = block[0].shape[0], block[-1].shape[2]
+        chain = [np.eye(dr)[None], *self._contract(block), np.eye(dl)[:, :, None]]
+        chain, _ = qtt.compress(chain, tol)
+        drop = tol * np.linalg.norm(chain[0]) / np.sqrt(self.n + 1)
+        for s in range(self.n):                             # the right bond, from the left end
+            chain[s], chain[s + 1] = _swap(chain[s], chain[s + 1], drop, "right")
+        for s in range(self.n, -1, -1):                     # the left bond, from the right end
+            chain[s], chain[s + 1] = _swap(chain[s], chain[s + 1], drop, "left")
+        first, *out, last = chain
+        out[0] = np.tensordot(first[0], out[0], 1)
+        out[-1] = np.tensordot(out[-1], last[:, :, 0], 1)
+        return qtt.compress(left + out + right, tol)[0]
 
     def __matmul__(self, f):
         return self.apply(f)
@@ -183,6 +226,20 @@ def _dct2(n, tol):
             cores[s], cores[s + 1] = Q.reshape(a, d, -1), np.tensordot(R, cores[s + 1], 1)
         cores = qtt.reverse(cores)
     return [c.reshape(c.shape[0], 2, 2, c.shape[2]) for c in cores]
+
+
+def _swap(A, B, drop, centre):
+    """Exchange two neighbouring sites; singular values of norm up to `drop` are left out, and the
+    weights go to the site named by `centre`."""
+    (a, p, _), (_, q, b) = A.shape, B.shape
+    U, S, Vh = qtt.svd(np.tensordot(A, B, 1).transpose(0, 2, 1, 3).reshape(a * q, p * b))
+    keep = _rank(S, drop)
+    U, S, Vh = U[:, :keep], S[:keep], Vh[:keep]
+    if centre == "right":
+        Vh = S[:, None] * Vh
+    else:
+        U = U * S
+    return U.reshape(a, q, keep), Vh.reshape(keep, p, b)
 
 
 def _rank(S, drop):

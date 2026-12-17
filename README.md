@@ -38,6 +38,7 @@ print(qdct.to_vector(y)[:3])                                    # the first thre
 |---|---|
 | `dct_mpo(n, type=2, tol=1e-12)`, `dst_mpo(...)` | the orthonormal transform of type 2, 3 or 4 on $2^n$ points |
 | `W @ f`, `W.apply(f, tol=1e-12)` | the transform of a tensor train, compressed to `tol` |
+| `W.apply(f, start=s)` | the transform of the $n$ bits from position `s` on, in a longer tensor train |
 | `W.T` | the transpose, which is also the inverse |
 | `W.bonds`, `W.cores`, `W.to_dense()` | bond dimensions, cores `(left, out, in, right)`, the matrix (small $n$ only) |
 | `from_function(g, n, tol=1e-12)` | tensor train of a smooth `g` at the points $(j+\tfrac12)/2^n$; warns if `g` is not resolved |
@@ -45,6 +46,20 @@ print(qdct.to_vector(y)[:3])                                    # the first thre
 
 The transforms are those of `scipy.fft.dct` and `scipy.fft.dst` with `norm="ortho"`. A tensor train is a
 plain list of arrays `(left, 2, right)`, most significant bit first.
+
+### Several variables
+
+A function of several variables is one tensor train, with the bits of one variable after those of the
+other. `start` selects the variable to transform, here for a product of two functions on
+$2^{20} \times 2^{20}$ points:
+
+```python
+W = qdct.dct_mpo(20)
+g = qdct.from_function(lambda x: np.exp(-40 * (x - 0.3) ** 2), 20)
+h = qdct.from_function(lambda y: np.cos(3 * y), 20)
+F = g + h                                                       # two lists joined: the product g(x) h(y)
+Y = W.apply(W.apply(F, start=0), start=20)                      # the two-dimensional DCT-II
+```
 
 ### Accuracy
 

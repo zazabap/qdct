@@ -117,6 +117,44 @@ def test_building_uses_one_blas_thread_and_restores_the_setting(kind, type, monk
     assert seen and set(seen) == {1}
 
 
+# ------------------------------------------------------------------ part of a longer chain
+@pytest.mark.parametrize("kind, type", SIX)
+@pytest.mark.parametrize("before, n, after", [(0, 3, 4), (2, 4, 3), (4, 3, 0), (3, 1, 3), (1, 1, 0)])
+def test_part_of_a_chain(kind, type, before, n, after):
+    x = np.random.default_rng(n).standard_normal((2**before, 2**n, 2**after))
+    y = make(kind, n, type).apply(qdct.from_vector(x.reshape(-1)), start=before)
+    exact = getattr(sfft, kind)(x, type=type, norm="ortho", axis=1)
+    assert np.linalg.norm(qdct.to_vector(y) - exact.reshape(-1)) < 1e-11 * np.linalg.norm(x)
+
+
+def test_part_of_a_complex_chain():
+    x = np.random.default_rng(0).standard_normal((2, 4, 16, 8))
+    z = x[0] + 1j * x[1]
+    y = qdct.dct_mpo(4).apply(qdct.from_vector(z.reshape(-1)), start=2)
+    exact = sfft.dct(x[0], norm="ortho", axis=1) + 1j * sfft.dct(x[1], norm="ortho", axis=1)
+    np.testing.assert_allclose(qdct.to_vector(y), exact.reshape(-1), atol=1e-11)
+
+
+@pytest.mark.parametrize("tol", [1e-3, 1e-6, 1e-9])
+def test_part_of_a_chain_keeps_the_tolerance(tol):
+    x, y = np.meshgrid(*[(np.arange(256) + 0.5) / 256] * 2, indexing="ij")
+    f = np.exp(-30 * (x - y) ** 2 - 5 * x)
+    got = qdct.dct_mpo(8).apply(qdct.from_vector(f.reshape(-1), 1e-14), tol, start=0)
+    exact = sfft.dct(f, norm="ortho", axis=0).reshape(-1)
+    assert np.linalg.norm(qdct.to_vector(got) - exact) < 1.1 * tol * np.linalg.norm(exact)
+    tighter = qdct.dct_mpo(8).apply(qdct.from_vector(f.reshape(-1), 1e-14), tol / 1e3, start=0)
+    assert max(qtt.bonds(got)) < max(qtt.bonds(tighter))
+
+
+def test_two_variables_at_large_n():
+    """A product of two functions stays one, and each variable can be transformed on its own."""
+    f, g = (qdct.from_function(lambda x, c=c: np.exp(-40 * (x - c) ** 2), 24) for c in (0.3, 0.6))
+    W, V = qdct.dct_mpo(24), qdct.dst_mpo(24, type=4)
+    y = V.apply(W.apply(f + g, start=0), start=24)
+    assert qtt.rel_diff(y, (W @ f) + (V @ g)) < 1e-11
+    assert y[24].shape[0] == 1
+
+
 def test_repr_and_defaults():
     W = qdct.dct_mpo(4)
     assert (W.kind, W.type, W.n, len(W.cores), len(W.bonds)) == ("dct", 2, 4, 4, 3)
@@ -162,6 +200,8 @@ def test_from_vector_compresses():
     (lambda: qdct.dct_mpo(2.5), TypeError, "integer"),
     (lambda: qdct.dct_mpo(4, tol=-1), ValueError, "tol must be in"),
     (lambda: qdct.dct_mpo(5) @ qdct.from_function(np.cos, 4), ValueError, "acts on 5 bits, the tensor train has 4"),
+    (lambda: qdct.dct_mpo(3).apply(qdct.from_function(np.cos, 5), start=3), ValueError, "not all in a tensor train of 5"),
+    (lambda: qdct.dct_mpo(3).apply(qdct.from_function(np.cos, 5), start=-1), ValueError, "not all in a tensor train of 5"),
     (lambda: qdct.dct_mpo(2) @ np.ones(4), TypeError, "from_vector converts"),
     (lambda: qdct.dct_mpo(2) @ [np.ones((1, 2, 3)), np.ones((2, 2, 1))], ValueError, "core 1 of the tensor train"),
     (lambda: qdct.from_vector(np.ones(100)), ValueError, "power of two"),
@@ -178,8 +218,12 @@ def test_errors(call, error, message):
 def test_readme_example(capsys):
     text = (Path(__file__).resolve().parents[1] / "README.md").read_text()
     names = {}
-    exec(re.search(r"```python\n(.*?)```", text, re.S).group(1), names)
+    first, second = re.findall(r"```python\n(.*?)```", text, re.S)
+    exec(first, names)
     assert "<DCT-IV on 2^12 points, max bond 40>" in capsys.readouterr().out
     points = (np.arange(4096) + 0.5) / 4096
     np.testing.assert_allclose(qdct.to_vector(names["y"]), scipy_transform("dct", gaussian(points), 4), atol=1e-10)
     np.testing.assert_allclose(qdct.to_vector(names["x"]), gaussian(points), atol=1e-10)
+    exec(second, names)
+    W, Y = names["W"], names["Y"]
+    assert qtt.rel_diff(Y, (W @ names["g"]) + (W @ names["h"])) < 1e-11
